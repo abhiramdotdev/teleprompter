@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prompt Suggester</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: white;
+            min-width: 320px;
+        }
+        .w-80 { width: 320px; }
+        .p-4 { padding: 1rem; }
+        .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
+        .font-bold { font-weight: 700; }
+        .text-primary { color: oklch(0.65 0.18 250); }
+        .mb-4 { margin-bottom: 1rem; }
+        .mb-3 { margin-bottom: 0.75rem; }
+        .mb-2 { margin-bottom: 0.5rem; }
+        .mt-4 { margin-top: 1rem; }
+        .pt-4 { padding-top: 1rem; }
+        .p-3 { padding: 0.75rem; }
+        .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+        .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+        .px-4 { padding-left: 1rem; padding-right: 1rem; }
+        .py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+        .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+        .p-2 { padding: 0.5rem; }
+        .bg-blue-50 { background-color: #eff6ff; }
+        .bg-green-50 { background-color: #f0fdf4; }
+        .bg-red-50 { background-color: #fef2f2; }
+        .bg-gray-50 { background-color: #f9fafb; }
+        .bg-primary { background-color: oklch(0.65 0.18 250); }
+        .bg-gray-300 { background-color: #d1d5db; }
+        .border { border-width: 1px; }
+        .border-t { border-top-width: 1px; }
+        .border-blue-200 { border-color: #bfdbfe; }
+        .border-green-200 { border-color: #bbf7d0; }
+        .border-red-200 { border-color: #fecaca; }
+        .border-gray-200 { border-color: #e5e7eb; }
+        .border-gray-300 { border-color: #d1d5db; }
+        .rounded { border-radius: 0.25rem; }
+        .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+        .text-xs { font-size: 0.75rem; line-height: 1rem; }
+        .text-blue-700 { color: #1d4ed8; }
+        .text-green-700 { color: #15803d; }
+        .text-red-700 { color: #b91c1c; }
+        .text-gray-600 { color: #4b5563; }
+        .text-gray-700 { color: #374151; }
+        .text-gray-400 { color: #9ca3af; }
+        .text-gray-500 { color: #6b7280; }
+        .text-white { color: white; }
+        .text-red-500 { color: #ef4444; }
+        .text-red-700:hover { color: #b91c1c; }
+        .space-y-1 > * + * { margin-top: 0.25rem; }
+        .space-y-2 > * + * { margin-top: 0.5rem; }
+        .max-h-48 { max-height: 12rem; }
+        .max-h-32 { max-height: 8rem; }
+        .overflow-y-auto { overflow-y: auto; }
+        .flex { display: flex; }
+        .items-center { align-items: center; }
+        .justify-between { justify-content: space-between; }
+        .gap-2 { gap: 0.5rem; }
+        .flex-1 { flex: 1 1 0%; }
+        .font-semibold { font-weight: 600; }
+        .w-full { width: 100%; }
+        .hover\:opacity-90:hover { opacity: 0.9; }
+        .transition-opacity { transition-property: opacity; transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); transition-duration: 150ms; }
+        button { cursor: pointer; border: none; }
+        input:focus { outline: 2px solid oklch(0.65 0.18 250); outline-offset: 2px; }
+        
+        /* Toggle switch styles */
+        .relative { position: relative; }
+        .inline-flex { display: inline-flex; }
+        .cursor-pointer { cursor: pointer; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0; }
+        .w-9 { width: 2.25rem; }
+        .h-5 { height: 1.25rem; }
+        .peer:focus ~ div { outline: 2px solid transparent; outline-offset: 2px; }
+        input[type="checkbox"]:checked ~ div { background-color: oklch(0.65 0.18 250); }
+        input[type="checkbox"]:checked ~ div::after { transform: translateX(100%); border-color: white; }
+        .peer ~ div::after { content: ''; position: absolute; top: 2px; left: 2px; background-color: white; border-color: #d1d5db; border-width: 1px; border-radius: 9999px; height: 1rem; width: 1rem; transition-property: all; transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); transition-duration: 150ms; }
+        .peer ~ div { border-radius: 9999px; }
+        
+        .remove-pattern { font-size: 1.25rem; line-height: 1; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
+        .hover\:text-red-700:hover { color: #b91c1c; }
+    </style>
+</head>
+<body>
+    <div class="w-80 p-4">
+        <h1 class="text-lg font-bold text-primary mb-4">Prompt Suggester</h1>
+        
+        <div id="status" class="mb-4 p-3 bg-blue-50 border border-blue-200 rounded text-sm text-blue-700">
+            Loading...
+        </div>
+
+        <div id="stats" class="mb-4 space-y-2">
+            <div class="flex justify-between text-sm">
+                <span class="text-gray-600">Search History:</span>
+                <span id="historyCount" class="font-semibold">-</span>
+            </div>
+            <div class="flex justify-between text-sm">
+                <span class="text-gray-600">Last 30 Days:</span>
+                <span id="monthCount" class="font-semibold">-</span>
+            </div>
+        </div>
+
+        <button id="testBtn" class="w-full px-4 py-2 bg-primary text-white rounded font-medium hover:opacity-90 transition-opacity">
+            Test Suggestions
+        </button>
+
+        <div id="topQueries" class="mt-4">
+            <h2 class="text-sm font-semibold text-gray-700 mb-2">Top Searches (30 days):</h2>
+            <div id="queriesList" class="space-y-1 max-h-48 overflow-y-auto">
+                <p class="text-xs text-gray-400">No searches yet...</p>
+            </div>
+        </div>
+
+        <div class="mt-4 pt-4 border-t border-gray-200">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-sm font-semibold text-gray-700">Auto-Redaction</h2>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" id="redactionToggle" class="sr-only peer">
+                    <div class="w-9 h-5 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
+                </label>
+            </div>
+            
+            <div id="redactionSection">
+                <p class="text-xs text-gray-500 mb-2">Add sensitive data types to redact:</p>
+                
+                <div class="flex gap-2 mb-2">
+                    <input 
+                        type="text" 
+                        id="redactionInput" 
+                        placeholder="e.g., email, phone, API keys"
+                        class="flex-1 text-xs px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-primary"
+                    />
+                    <button 
+                        id="addRedactionBtn" 
+                        class="px-3 py-1.5 bg-primary text-white text-xs rounded hover:opacity-90 transition-opacity"
+                    >
+                        Add
+                    </button>
+                </div>
+
+                <div id="redactionList" class="space-y-1 max-h-32 overflow-y-auto">
+                    <p class="text-xs text-gray-400">No redaction patterns added...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="popup.js" type="module"></script>
+</body>
+</html>

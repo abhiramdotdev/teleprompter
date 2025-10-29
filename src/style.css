@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: oklch(0.65 0.18 250);
+  --color-suggestion: oklch(0.88 0.15 260);
+  --color-hover: oklch(0.82 0.18 260);
+  --font-display: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+html {
+  font-family: var(--font-display);
+}
+
+body {
+  @apply m-0 p-0 bg-white;
+}
+
+/* Prompt suggestion popup styles */
+.prompt-popup {
+  @apply fixed bg-white border border-gray-200 rounded-lg shadow-lg;
+  z-index: 999999 !important;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.prompt-popup-suggestion {
+  @apply px-3 py-2 cursor-pointer hover:bg-suggestion transition-colors text-sm;
+}
+
+.prompt-popup-suggestion:hover {
+  @apply bg-hover;
+}
+
+.prompt-popup-header {
+  @apply px-3 py-2 border-b border-gray-100 font-semibold text-xs text-gray-600 uppercase sticky top-0 bg-white;
+}
+
+.prompt-popup-loading {
+  @apply px-3 py-2 text-xs text-gray-500;
+}
+
+/* Redaction UI styles */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+#redactionInput:focus {
+  @apply ring-2 ring-primary/50;
+}
+
+.remove-pattern {
+  @apply text-lg leading-none;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

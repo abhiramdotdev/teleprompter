@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prompt Suggester</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --tone-bg: #f5f7ff;
+        --tone-surface: #ffffff;
+        --tone-muted: #e3e6f8;
+        --tone-accent: #4f46e5;
+        --tone-text: #1f2937;
+        --tone-subtle: #4b5563;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --tone-bg: #0f1729;
+          --tone-surface: #111827;
+          --tone-muted: #1f2937;
+          --tone-accent: #818cf8;
+          --tone-text: #e5e7ff;
+          --tone-subtle: #9ca3c4;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 16px;
+        background: var(--tone-bg);
+        color: var(--tone-text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .section {
+        background: var(--tone-surface);
+        border-radius: 14px;
+        padding: 16px;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+        border: 1px solid var(--tone-muted);
+      }
+
+      h2 {
+        margin: 0 0 8px;
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: var(--tone-text);
+      }
+
+      .section-status {
+        display: block;
+        font-size: 0.75rem;
+        color: var(--tone-subtle);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        margin-bottom: 8px;
+      }
+
+      .suggestions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .suggestion {
+        padding: 12px;
+        border-radius: 10px;
+        background: var(--tone-muted);
+        color: var(--tone-text);
+        font-size: 0.85rem;
+        line-height: 1.4;
+        border: 1px solid var(--tone-muted);
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        outline: none;
+      }
+
+      .empty-state {
+        font-size: 0.8rem;
+        color: var(--tone-subtle);
+      }
+
+      .suggestion:hover {
+        background: var(--tone-accent);
+        border-color: var(--tone-accent);
+        color: #fff;
+      }
+
+      .suggestion:focus-visible {
+        outline: 2px solid var(--tone-accent);
+        outline-offset: 2px;
+      }
+
+      .stats {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .stat-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.8rem;
+        color: var(--tone-subtle);
+      }
+
+      .stat-row strong {
+        color: var(--tone-text);
+      }
+
+      .redaction-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .toggle {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 0.85rem;
+        font-weight: 600;
+      }
+
+      .toggle input {
+        appearance: none;
+        width: 42px;
+        height: 22px;
+        border-radius: 22px;
+        background: var(--tone-muted);
+        position: relative;
+        cursor: pointer;
+        transition: background 0.2s ease;
+      }
+
+      .toggle input::after {
+        content: "";
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--tone-surface);
+        transition: transform 0.2s ease;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+      }
+
+      .toggle input:checked {
+        background: var(--tone-accent);
+      }
+
+      .toggle input:checked::after {
+        transform: translateX(20px);
+      }
+
+      .redaction-input {
+        display: flex;
+        gap: 8px;
+      }
+
+      .redaction-input input {
+        flex: 1;
+        border: 1px solid var(--tone-muted);
+        border-radius: 8px;
+        padding: 8px 10px;
+        background: var(--tone-bg);
+        color: var(--tone-text);
+        font-size: 0.8rem;
+      }
+
+      .redaction-input button {
+        border: none;
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        background: var(--tone-accent);
+        color: #fff;
+        cursor: pointer;
+        transition: opacity 0.2s ease;
+      }
+
+      .redaction-input button:hover {
+        opacity: 0.85;
+      }
+
+      .pattern-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 140px;
+        overflow-y: auto;
+      }
+
+      .pattern-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--tone-muted);
+        font-size: 0.8rem;
+        color: var(--tone-text);
+      }
+
+      .pattern-item button {
+        border: none;
+        background: transparent;
+        color: var(--tone-text);
+        font-size: 1rem;
+        cursor: pointer;
+        line-height: 1;
+      }
+
+      .pattern-item button:hover {
+        color: var(--tone-accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="panel">
+      <section class="section">
+        <span class="section-status" id="suggestionStatus">Waiting for context…</span>
+        <div class="suggestions" id="suggestions"></div>
+        <p class="empty-state" id="suggestionsEmpty">Suggestions appear when you open a supported assistant.</p>
+      </section>
+
+      <section class="section">
+        <h2>Search History</h2>
+        <div class="stats">
+          <div class="stat-row">
+            <span>Total Google searches</span>
+            <strong id="historyCount">-</strong>
+          </div>
+          <div class="stat-row">
+            <span>Last 30 days</span>
+            <strong id="monthCount">-</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Auto Redaction</h2>
+        <div class="redaction-controls">
+          <div class="toggle">
+            <span>Enable redaction</span>
+            <input type="checkbox" id="redactionToggle" />
+          </div>
+
+          <div class="redaction-input">
+            <input id="redactionInput" type="text" placeholder="Add sensitive pattern" />
+            <button id="addRedactionBtn" type="button">Add</button>
+          </div>
+
+          <div class="pattern-list" id="redactionList">
+            <p class="empty-state">No patterns yet.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
