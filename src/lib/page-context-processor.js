@@ -53,42 +53,28 @@ export class PageContextProcessor {
 
       const generated = await this._generateInsightsWithPromptApi(capture.markdown, text);
 
-      let summary = generated?.summary || '';
-      let entities = Array.isArray(generated?.entities) ? generated.entities : [];
-      let category = typeof generated?.category === 'string' ? generated.category : '';
-      let followUps = Array.isArray(generated?.followUps) ? generated.followUps : [];
+      // Exit if Prompt API failed - no fallback
+      if (!generated) {
+        console.error('[PageContextProcessor] Prompt API failed to generate insights. Exiting without fallback.');
+        return;
+      }
+
+      const summary = generated?.summary || '';
+      const entities = Array.isArray(generated?.entities) ? generated.entities : [];
+      const category = typeof generated?.category === 'string' ? generated.category : '';
+      const followUps = Array.isArray(generated?.followUps) ? generated.followUps : [];
 
       console.info('[PageContextProcessor] Prompt API results', {
-        hasGenerated: !!generated,
         hasSummary: !!summary,
         entityCount: entities.length,
         hasCategory: !!category,
-        followUpCount: followUps.length,
-        apiFollowUps: followUps.slice(0, 3)
+        followUpCount: followUps.length
       });
 
+      // Validate that we have minimum required data
       if (!summary) {
-        console.warn('[PageContextProcessor] No summary from Prompt API, using fallback');
-        summary = await this._summarize(text);
-      }
-
-      if (!Array.isArray(entities) || entities.length === 0) {
-        console.warn('[PageContextProcessor] No entities from Prompt API, building fallback');
-        entities = await this._buildEntities(sentences);
-      }
-
-      if (!category) {
-        console.warn('[PageContextProcessor] No category from Prompt API, using fallback');
-        category = this._fallbackCategory(text);
-      }
-
-      if (!Array.isArray(followUps) || followUps.length === 0) {
-        console.warn('[PageContextProcessor] No follow-ups from Prompt API, building fallback with:', {
-          summaryLength: summary.length,
-          entityCount: entities.length,
-          category
-        });
-        followUps = await this._buildFollowUps(text, summary, entities, category);
+        console.error('[PageContextProcessor] No summary from Prompt API. Exiting.');
+        return;
       }
 
       const sanitizedFollowUps = followUps
@@ -498,14 +484,14 @@ export class PageContextProcessor {
   }
 
   async _generateInsightsWithPromptApi(markdown) {
-    if (typeof self.LanguageModel === 'undefined') {
-      console.warn('[PageContextProcessor] Prompt API not available (LanguageModel not found in global scope)');
+    if (typeof window.LanguageModel === 'undefined') {
+      console.warn('[PageContextProcessor] Prompt API not available (LanguageModel not found in window scope)');
       return null;
     }
 
     try {
       // Check availability first
-      const availability = await self.LanguageModel.availability();
+      const availability = await window.LanguageModel.availability();
       console.info('[PageContextProcessor] Prompt API availability:', availability);
       
       if (availability === 'unavailable') {
@@ -519,12 +505,18 @@ export class PageContextProcessor {
 
       if (!this.insightGenerator) {
         console.info('[PageContextProcessor] Creating insight generator with Prompt API');
-        const params = await self.LanguageModel.params();
+        const params = await window.LanguageModel.params();
         console.info('[PageContextProcessor] Model params:', params);
         
-        this.insightGenerator = await self.LanguageModel.create({
-          temperature: params.defaultTemperature * 0.8,
-          topK: Math.min(params.defaultTopK, 4),
+        // Ensure valid topK and temperature values per Chrome AI docs
+        const temperature = Math.min(Math.max(params.defaultTemperature * 0.8, 0), params.maxTemperature || 2);
+        const topK = Math.min(Math.max(params.defaultTopK || 3, 1), params.maxTopK || 128);
+        
+        console.info('[PageContextProcessor] Using session params:', { temperature, topK });
+        
+        this.insightGenerator = await window.LanguageModel.create({
+          temperature,
+          topK,
           initialPrompts: [
             { role: 'system', content: promptTemplates.summary.systemPrompt }
           ]
@@ -576,10 +568,17 @@ export class PageContextProcessor {
 
       try {
         if (!this.followUpGenerator) {
-          const params = await self.LanguageModel.params();
-          this.followUpGenerator = await self.LanguageModel.create({
-            temperature: params.defaultTemperature * 0.9,
-            topK: Math.min(params.defaultTopK, 4),
+          const params = await window.LanguageModel.params();
+          
+          // Ensure valid topK and temperature values per Chrome AI docs
+          const temperature = Math.min(Math.max(params.defaultTemperature * 0.9, 0), params.maxTemperature || 2);
+          const topK = Math.min(Math.max(params.defaultTopK || 3, 1), params.maxTopK || 128);
+          
+          console.info('[PageContextProcessor] Using follow-up session params:', { temperature, topK });
+          
+          this.followUpGenerator = await window.LanguageModel.create({
+            temperature,
+            topK,
             initialPrompts: [
               { role: 'system', content: promptTemplates.followUps.systemPrompt }
             ]

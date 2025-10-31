@@ -130,75 +130,203 @@ export class PromptSuggestionEngine {
   }
 
   _buildSuggestionsFromInsights(insights, context) {
-    const suggestions = [];
-    const add = (text) => {
-      const clipped = this._clip(text);
-      if (!clipped || suggestions.includes(clipped)) {
-        return;
-      }
-      suggestions.push(clipped);
-    };
-
     console.info('[PromptSuggestionEngine] Building suggestions from insights', {
       insightCount: Array.isArray(insights) ? insights.length : 0,
       firstInsightSummary: insights?.[0]?.summary?.slice(0, 100),
       firstInsightFollowUps: insights?.[0]?.followUps?.length || 0
     });
 
-    if (Array.isArray(insights) && insights.length > 0) {
-      const topFollowUps = this._collectTopFollowUps(insights, 4);
-      console.info('[PromptSuggestionEngine] Collected follow-ups', {
-        count: topFollowUps.length,
-        samples: topFollowUps.slice(0, 2)
-      });
-      topFollowUps.forEach(add);
+    // Collect ALL potential suggestions with metadata for ranking
+    const candidateSuggestions = [];
 
-      if (suggestions.length < MAX_SUGGESTIONS) {
-        const latestSummaryPrompt = this._latestSummaryPrompt(insights[0]);
-        if (latestSummaryPrompt) {
-          console.info('[PromptSuggestionEngine] Added summary prompt:', latestSummaryPrompt.slice(0, 80));
-          add(latestSummaryPrompt);
+    if (Array.isArray(insights) && insights.length > 0) {
+      // Collect follow-ups with metadata
+      insights.forEach((insight, index) => {
+        const followUps = Array.isArray(insight?.followUps) ? insight.followUps : [];
+        followUps.forEach((entry) => {
+          const cleaned = sanitizeQuestion(typeof entry === 'string' ? entry : entry?.question);
+          if (!cleaned) {
+            return;
+          }
+
+          const score = Number.isFinite(entry?.score) ? entry.score : 0.5;
+          const capturedAt = Number.isFinite(insight?.capturedAt) ? insight.capturedAt : 0;
+          const ageInDays = (Date.now() - capturedAt) / (24 * 60 * 60 * 1000);
+
+          candidateSuggestions.push({
+            text: cleaned,
+            type: 'followUp',
+            category: insight?.category || 'general',
+            entities: Array.isArray(insight?.entities) ? insight.entities.map(e => e.name) : [],
+            capturedAt,
+            ageInDays,
+            baseScore: score,
+            insightIndex: index
+          });
+        });
+      });
+
+      // Add summary-based suggestion
+      if (insights[0]?.summary) {
+        const summaryPrompt = this._latestSummaryPrompt(insights[0]);
+        if (summaryPrompt) {
+          candidateSuggestions.push({
+            text: summaryPrompt,
+            type: 'summary',
+            category: insights[0]?.category || 'general',
+            entities: Array.isArray(insights[0]?.entities) ? insights[0].entities.map(e => e.name) : [],
+            capturedAt: insights[0]?.capturedAt || Date.now(),
+            ageInDays: (Date.now() - (insights[0]?.capturedAt || Date.now())) / (24 * 60 * 60 * 1000),
+            baseScore: 0.7,
+            insightIndex: 0
+          });
         }
       }
 
-      if (suggestions.length < MAX_SUGGESTIONS) {
+      // Add synthesis prompt
+      if (insights.length >= 2) {
         const synthesisPrompt = this._synthesisPrompt(insights);
         if (synthesisPrompt) {
-          console.info('[PromptSuggestionEngine] Added synthesis prompt');
-          add(synthesisPrompt);
+          candidateSuggestions.push({
+            text: synthesisPrompt,
+            type: 'synthesis',
+            category: 'synthesis',
+            entities: [],
+            capturedAt: Date.now(),
+            ageInDays: 0,
+            baseScore: 0.6,
+            insightIndex: -1
+          });
         }
       }
 
-      if (suggestions.length < MAX_SUGGESTIONS) {
-        const entityPrompts = this._entityPrompts(insights, 2);
-        console.info('[PromptSuggestionEngine] Entity prompts', { count: entityPrompts.length });
-        entityPrompts.forEach(add);
-      }
+      // Add entity prompts
+      const entityPrompts = this._entityPrompts(insights, 3);
+      entityPrompts.forEach((prompt, index) => {
+        candidateSuggestions.push({
+          text: prompt,
+          type: 'entity',
+          category: 'concept',
+          entities: [],
+          capturedAt: Date.now(),
+          ageInDays: 0,
+          baseScore: 0.65 - (index * 0.05),
+          insightIndex: -1
+        });
+      });
 
-      if (suggestions.length < MAX_SUGGESTIONS) {
-        const categoryPrompt = this._categoryPrompt(insights);
-        if (categoryPrompt) {
-          console.info('[PromptSuggestionEngine] Added category prompt');
-          add(categoryPrompt);
-        }
+      // Add category prompt
+      const categoryPrompt = this._categoryPrompt(insights);
+      if (categoryPrompt) {
+        candidateSuggestions.push({
+          text: categoryPrompt,
+          type: 'category',
+          category: 'synthesis',
+          entities: [],
+          capturedAt: Date.now(),
+          ageInDays: 0,
+          baseScore: 0.5,
+          insightIndex: -1
+        });
       }
     }
 
-    console.warn('[PromptSuggestionEngine] Suggestions before fallback', {
-      count: suggestions.length,
-      needsFallback: suggestions.length < MAX_SUGGESTIONS
+    console.info('[PromptSuggestionEngine] Collected candidate suggestions', {
+      totalCandidates: candidateSuggestions.length,
+      types: candidateSuggestions.reduce((acc, s) => {
+        acc[s.type] = (acc[s.type] || 0) + 1;
+        return acc;
+      }, {})
     });
 
+    // Rerank with diversity
+    const rankedSuggestions = this._rerankWithDiversity(candidateSuggestions);
+    
+    console.info('[PromptSuggestionEngine] Reranked suggestions', {
+      count: rankedSuggestions.length,
+      categories: rankedSuggestions.map(s => s.category),
+      types: rankedSuggestions.map(s => s.type)
+    });
+
+    // Extract just the text
+    const suggestions = rankedSuggestions.map(s => this._clip(s.text));
+
+    // Add contextual fallback if we have space and context
     if (context && suggestions.length < MAX_SUGGESTIONS) {
-      add('Blend this question with your recent browsing takeaways to get a sharper AI reply.');
+      suggestions.push('Blend this question with your recent browsing takeaways to get a sharper AI reply.');
     }
 
+    // Fill remaining slots with fallback
     if (suggestions.length < MAX_SUGGESTIONS) {
       console.warn('[PromptSuggestionEngine] Using fallback suggestions to fill gap');
-      this._fallbackSuggestions().forEach(add);
+      this._fallbackSuggestions().forEach((fallback) => {
+        if (suggestions.length < MAX_SUGGESTIONS && !suggestions.includes(fallback)) {
+          suggestions.push(fallback);
+        }
+      });
     }
 
     return suggestions.slice(0, MAX_SUGGESTIONS);
+  }
+
+  /**
+   * Rerank suggestions to maximize diversity across categories and entities
+   */
+  _rerankWithDiversity(candidates) {
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+      return [];
+    }
+
+    // Calculate recency scores for all candidates
+    candidates.forEach((candidate) => {
+      const recencyScore = Math.exp(-candidate.ageInDays / 5); // Decay over 5 days
+      candidate.recencyScore = recencyScore;
+    });
+
+    const selected = [];
+    const categoryCounts = new Map();
+    const entitySet = new Set();
+
+    // Greedy selection with diversity scoring
+    while (selected.length < MAX_SUGGESTIONS && candidates.length > 0) {
+      let bestCandidate = null;
+      let bestScore = -Infinity;
+      let bestIndex = -1;
+
+      candidates.forEach((candidate, index) => {
+        // Calculate diversity bonuses
+        const categoryCount = categoryCounts.get(candidate.category) || 0;
+        const categoryBonus = 1 / (1 + categoryCount); // Prefer unseen categories
+
+        // Entity overlap penalty
+        const entityOverlap = candidate.entities.filter(e => entitySet.has(e)).length;
+        const entityBonus = 1 / (1 + entityOverlap); // Prefer new entities
+
+        // Combined score
+        const finalScore = 
+          candidate.baseScore * 0.3 +
+          candidate.recencyScore * 0.4 +
+          categoryBonus * 0.2 +
+          entityBonus * 0.1;
+
+        if (finalScore > bestScore) {
+          bestScore = finalScore;
+          bestCandidate = candidate;
+          bestIndex = index;
+        }
+      });
+
+      if (bestCandidate) {
+        selected.push(bestCandidate);
+        categoryCounts.set(bestCandidate.category, (categoryCounts.get(bestCandidate.category) || 0) + 1);
+        bestCandidate.entities.forEach(e => entitySet.add(e));
+        candidates.splice(bestIndex, 1);
+      } else {
+        break;
+      }
+    }
+
+    return selected;
   }
 
   _collectTopFollowUps(insights, limit) {

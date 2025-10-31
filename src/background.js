@@ -1,6 +1,7 @@
 /**
  * Background Service Worker
  * Coordinates extension-wide state, side panel behavior, and global insight storage.
+ * Manages offscreen document for persistent page processing.
  */
 
 import { RETENTION_DAYS, RETENTION_WINDOW_MS } from './lib/page-insight-store.js';
@@ -24,9 +25,132 @@ const SUGGESTION_STORAGE_KEYS = Object.freeze([
 
 const INSIGHTS_STORAGE_KEY = 'extensionPageInsights';
 const MAX_INSIGHTS = 60;
+const OFFSCREEN_DOCUMENT_PATH = 'src/offscreen.html';
 
 let insightsCache = null;
 let cacheLoading = null;
+let creating = null; // Track offscreen document creation
+const processingStatus = new Map(); // url -> {status, queuedAt, message}
+
+/**
+ * Setup offscreen document for background processing
+ */
+async function setupOffscreenDocument() {
+  const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_DOCUMENT_PATH);
+  
+  // Check if offscreen document already exists
+  const existingContexts = await chrome.runtime.getContexts({
+    contextTypes: ['OFFSCREEN_DOCUMENT'],
+    documentUrls: [offscreenUrl]
+  });
+
+  if (existingContexts.length > 0) {
+    console.info('[Background] Offscreen document already exists');
+    return;
+  }
+
+  // Avoid creating multiple documents concurrently
+  if (creating) {
+    await creating;
+    return;
+  }
+
+  console.info('[Background] Creating offscreen document');
+  
+  creating = chrome.offscreen.createDocument({
+    url: OFFSCREEN_DOCUMENT_PATH,
+    reasons: ['DOM_PARSER'],
+    justification: 'Process page content in background independent of tab reloads'
+  });
+
+  await creating;
+  creating = null;
+  
+  console.info('[Background] Offscreen document created successfully');
+}
+
+/**
+ * Queue page for processing in offscreen document
+ */
+async function queuePageProcessing(url, html, title) {
+  console.info('[Background] Queueing page for processing', {
+    url,
+    htmlLength: html?.length || 0,
+    title
+  });
+
+  // Check if already processing
+  const existing = processingStatus.get(url);
+  if (existing && existing.status === 'processing') {
+    console.info('[Background] Page already in queue', {
+      url,
+      queuedAt: new Date(existing.queuedAt).toISOString()
+    });
+    return {
+      status: 'in-progress',
+      message: 'Processing already in progress for this page',
+      queuedAt: existing.queuedAt
+    };
+  }
+
+  // Mark as queued
+  processingStatus.set(url, {
+    status: 'processing',
+    queuedAt: Date.now(),
+    url,
+    title
+  });
+
+  try {
+    // Ensure offscreen document exists
+    await setupOffscreenDocument();
+
+    // Send to offscreen document for processing
+    const response = await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      type: 'PROCESS_PAGE',
+      data: {
+        url,
+        html,
+        title,
+        timestamp: Date.now()
+      }
+    });
+
+    if (response?.success) {
+      console.info('[Background] Page processing initiated', { url });
+      return {
+        status: 'queued',
+        message: 'Page queued for background processing'
+      };
+    } else {
+      throw new Error(response?.error || 'Unknown error');
+    }
+
+  } catch (error) {
+    console.error('[Background] Failed to queue page:', error);
+    processingStatus.delete(url);
+    throw error;
+  }
+}
+
+/**
+ * Check processing status for a URL
+ */
+function getProcessingStatus(url) {
+  const status = processingStatus.get(url);
+  if (!status) {
+    return { status: 'not-found', message: 'No processing record for this URL' };
+  }
+
+  return {
+    status: status.status,
+    queuedAt: status.queuedAt,
+    url: status.url,
+    title: status.title,
+    message: status.message || `Processing ${status.status}`
+  };
+}
 
 function clearSuggestionStorage(reason) {
   chrome.storage?.local?.remove(SUGGESTION_STORAGE_KEYS, () => {
@@ -300,6 +424,44 @@ async function handleClearInsights() {
 void loadInsights();
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // Handle offscreen document responses
+  if (request?.target === 'background') {
+    if (request.type === 'PROCESSING_COMPLETE') {
+      handleProcessingComplete(request.url, request.result)
+        .then(() => {
+          console.info('[Background] Processing complete handled', { url: request.url });
+        })
+        .catch((error) => {
+          console.error('[Background] Error handling completion:', error);
+        });
+      return false;
+    }
+  }
+
+  // Handle page processing requests from content scripts
+  if (request?.type === 'QUEUE_PAGE_PROCESSING') {
+    queuePageProcessing(request.url, request.html, request.title)
+      .then((result) => {
+        sendResponse(result);
+      })
+      .catch((error) => {
+        console.error('[Background] Queue processing failed:', error);
+        sendResponse({
+          status: 'error',
+          message: error.message
+        });
+      });
+    return true;
+  }
+
+  // Handle processing status checks
+  if (request?.type === 'CHECK_PROCESSING_STATUS') {
+    const status = getProcessingStatus(request.url);
+    sendResponse(status);
+    return false;
+  }
+
+  // Existing insight store handler
   if (request?.type === 'INSIGHT_STORE') {
     handleInsightAction(request.action, request.payload)
       .then((result) => {
@@ -327,6 +489,42 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   return undefined;
 });
+
+/**
+ * Handle processing completion from offscreen document
+ */
+async function handleProcessingComplete(url, result) {
+  console.info('[Background] Received processing completion', {
+    url,
+    hasResult: !!result,
+    hasSummary: !!result?.summary
+  });
+
+  // Update status
+  const status = processingStatus.get(url);
+  if (status) {
+    processingStatus.set(url, {
+      ...status,
+      status: 'completed',
+      completedAt: Date.now()
+    });
+
+    // Clean up after 5 minutes
+    setTimeout(() => {
+      processingStatus.delete(url);
+    }, 5 * 60 * 1000);
+  }
+
+  // Save the insight if we got a result
+  if (result) {
+    const saveResult = await handleSaveInsight(result);
+    if (saveResult.ok) {
+      console.info('[Background] Insight saved from offscreen processing');
+    } else {
+      console.error('[Background] Failed to save insight:', saveResult);
+    }
+  }
+}
 
 chrome.runtime.onInstalled.addListener((details) => {
   clearSuggestionStorage(`onInstalled:${details?.reason || 'unknown'}`);

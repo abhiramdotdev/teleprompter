@@ -8,9 +8,9 @@ export const promptTemplates = Object.freeze({
   }),
   followUps: Object.freeze({
     systemPrompt:
-      'You craft high-signal follow-up questions for an AI assistant. Output must be strict JSON. Questions are natural sentences (no bullets, numbering, or markdown), end with a question mark, and stay under 22 words.',
+      'You craft high-signal follow-up questions for an AI assistant. Output must be strict JSON. Questions are natural sentences (no bullets, numbering, or markdown), end with a question mark, and stay under 22 words. CRITICAL: Questions must work standalone WITHOUT the original content attached.',
     userTemplate:
-      'Context JSON:\n{{context}}\n\nReturn ONLY JSON: {"followUps": [{"question": string, "score": number}]}\n\nRules:\n- Produce 3-6 questions tied to the summary, entities, or category provided.\n- Each question must start with What, How, Why, or Where, be actionable, and avoid phrases like "deeper angle" or "missing perspective".\n- No lists, bullet markers, or quotation marks in the text.\n- Score every question 0-1 for specificity, insight, and usefulness. Omit any question scoring <0.65.'
+      'Context JSON:\n{{context}}\n\nReturn ONLY JSON: {"followUps": [{"question": string, "score": number}]}\n\nRules:\n- Produce 3-6 questions tied to the summary, entities, or category provided.\n- Each question must start with What, How, Why, or Where, be actionable, and avoid phrases like "deeper angle" or "missing perspective".\n- CRITICAL: Questions must be STANDALONE. Do NOT use "this", "the content", "the article", "attached", or "above". Instead, reference specific topics directly (e.g., "How does React useEffect work?" not "How does this work?").\n- Questions should be specific enough to understand without context (e.g., include the technology/concept name).\n- No lists, bullet markers, or quotation marks in the text.\n- Score every question 0-1 for specificity, insight, usefulness, AND standalone clarity. Omit any question scoring <0.65.'
   }),
   suggestionValidation: Object.freeze({
     systemPrompt:

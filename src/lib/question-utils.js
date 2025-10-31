@@ -5,6 +5,26 @@ const MULTISPACE = /\s+/g;
 const NON_ASCII = /[^\x20-\x7E]+/g;
 const TRAILING_PUNCT = /[?!.,;:/\-\s]+$/;
 
+// Patterns that indicate context-dependent questions
+const CONTEXT_DEPENDENT_PHRASES = [
+  /\bthis (page|content|article|document|code|example|section|text)\b/i,
+  /\b(the|an?) (attached|above|following|provided|given) (content|data|article|information|code)\b/i,
+  /\bwhat (does|is) this\b/i,
+  /\bhow (does|is) this\b/i,
+  /\bwhy (does|is) this\b/i,
+  /\bexplain this\b/i,
+  /\bsummarize (this|the content|the article)\b/i,
+  /\bin (this|the) (context|example|case)\b/i,
+  /\bbased on (this|the above|the content)\b/i
+];
+
+/**
+ * Check if a question is context-dependent and shouldn't be shown standalone
+ */
+function isContextDependent(text) {
+  return CONTEXT_DEPENDENT_PHRASES.some((pattern) => pattern.test(text));
+}
+
 /**
  * Normalize generated questions so they are clean, ASCII, and end with a question mark.
  */
@@ -48,6 +68,12 @@ export function sanitizeQuestion(input) {
   // Drop overly short or long questions to keep quality high.
   const wordCount = text.split(' ').length;
   if (wordCount < 5 || wordCount > 28) {
+    return '';
+  }
+
+  // Reject context-dependent questions
+  if (isContextDependent(text)) {
+    console.info('[QuestionUtils] Rejected context-dependent question:', text);
     return '';
   }
 

@@ -484,10 +484,9 @@ function detectModelApi() {
     };
   }
 
-  const languageModel = window.ai?.languageModel ?? window.LanguageModel;
-  if (languageModel) {
+  if (window.LanguageModel) {
     return {
-      api: languageModel,
+      api: window.LanguageModel,
       displayName: 'Language model',
       actionLabel: 'Download language model',
       readyLabel: 'Language model ready'

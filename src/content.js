@@ -97,6 +97,7 @@ function hostnameMatches(host, pattern) {
 const SUGGESTION_SHARE_KEY = 'latestSuggestions';
 const SUGGESTION_META_KEY = 'latestSuggestionsMeta';
 const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes
+const QUESTION_BANK_KEY = 'contextQuestionBank';
 
 let popupElement = null;
 let currentTextarea = null;
@@ -105,10 +106,31 @@ let activeRequestId = 0;
 let userDismissed = false;
 let lastPublishedSignature = '';
 let supportLogged = false;
+let questionBank = []; // Local cache of question bank
+let autocompleteTimeout = null;
 
 // Initialize redaction manager
 redactionManager.init();
 
+// Load question bank
+async function loadQuestionBank() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get([QUESTION_BANK_KEY], (result) => {
+      if (chrome.runtime.lastError) {
+        console.error('Error loading question bank:', chrome.runtime.lastError);
+        resolve([]);
+        return;
+      }
+      
+      const bank = Array.isArray(result[QUESTION_BANK_KEY]) ? result[QUESTION_BANK_KEY] : [];
+      console.info('[Content] Loaded question bank', { count: bank.length });
+      questionBank = bank;
+      resolve(bank);
+    });
+  });
+}
+
+// Listen for question bank updates
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') {
     return;
@@ -117,7 +139,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.latestPageInsight) {
     suggestionEngine.invalidateCache();
   }
+
+  if (changes[QUESTION_BANK_KEY]) {
+    questionBank = Array.isArray(changes[QUESTION_BANK_KEY].newValue) 
+      ? changes[QUESTION_BANK_KEY].newValue 
+      : [];
+    console.info('[Content] Question bank updated', { count: questionBank.length });
+  }
 });
+
+// Initialize question bank on load
+loadQuestionBank();
 
 /**
  * Get cached suggestions from storage
@@ -611,11 +643,204 @@ function maybeShowSuggestions(element, reason = 'auto') {
     return;
   }
 
-  if (!isInputEmpty(element)) {
+  const isEmpty = isInputEmpty(element);
+  
+  if (isEmpty) {
+    showSuggestions(element, reason);
+  } else {
+    // Check if we should show autocomplete
+    const text = normalizeWhitespace(getElementText(element));
+    if (text.length >= 3) {
+      showAutocompleteSuggestions(element, text);
+    }
+  }
+}
+
+/**
+ * Score a question against user input for fuzzy matching
+ */
+function scoreQuestion(userInput, question) {
+  const inputWords = userInput.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+  const questionWords = question.toLowerCase().split(/\s+/);
+  
+  if (inputWords.length === 0) {
+    return 0;
+  }
+  
+  let score = 0;
+  
+  inputWords.forEach(inputWord => {
+    questionWords.forEach((qWord, qIndex) => {
+      if (qWord === inputWord) {
+        score += 10; // Exact match
+        score += (questionWords.length - qIndex) * 0.1; // Position bonus (earlier = better)
+      } else if (qWord.includes(inputWord)) {
+        score += 5; // Partial match
+      } else if (inputWord.includes(qWord) && qWord.length >= 3) {
+        score += 3; // Reverse partial
+      } else if (qWord.startsWith(inputWord)) {
+        score += 7; // Prefix match
+      }
+    });
+  });
+  
+  // Bonus for matching multiple words
+  const matchedWords = inputWords.filter(inputWord => 
+    questionWords.some(qWord => qWord.includes(inputWord) || inputWord.includes(qWord))
+  );
+  score += matchedWords.length * 2;
+  
+  return score;
+}
+
+/**
+ * Show autocomplete suggestions filtered from question bank
+ */
+async function showAutocompleteSuggestions(element, userInput) {
+  if (!element || !userInput || userInput.length < 3) {
+    hidePopup();
     return;
   }
 
-  showSuggestions(element, reason);
+  // Clear any pending autocomplete timeout
+  if (autocompleteTimeout) {
+    clearTimeout(autocompleteTimeout);
+  }
+
+  // Debounce autocomplete by 150ms
+  autocompleteTimeout = setTimeout(async () => {
+    if (!questionBank || questionBank.length === 0) {
+      await loadQuestionBank();
+    }
+
+    if (questionBank.length === 0) {
+      hidePopup();
+      return;
+    }
+
+    // Score and filter questions
+    const scoredQuestions = questionBank
+      .map(question => ({
+        text: question,
+        score: scoreQuestion(userInput, question)
+      }))
+      .filter(item => item.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8); // Show up to 8 matches
+
+    if (scoredQuestions.length === 0) {
+      hidePopup();
+      return;
+    }
+
+    // Show autocomplete results
+    if (!popupElement) {
+      popupElement = createPopup();
+    }
+
+    currentTextarea = element;
+    const contentDiv = popupElement.querySelector('#promptSuggesterContent');
+    contentDiv.innerHTML = '';
+
+    // Add header for autocomplete mode
+    const autocompleteHeader = document.createElement('div');
+    autocompleteHeader.style.cssText = `
+      padding: 8px 12px;
+      font-size: 11px;
+      color: var(--text-secondary, #6b7280);
+      background: var(--surface-secondary, #f9fafb);
+      border-bottom: 1px solid var(--border-light, #e5e7eb);
+    `;
+    autocompleteHeader.textContent = `${scoredQuestions.length} match${scoredQuestions.length === 1 ? '' : 'es'} from question bank`;
+    contentDiv.appendChild(autocompleteHeader);
+
+    scoredQuestions.forEach((item) => {
+      const suggestionItem = document.createElement('div');
+      suggestionItem.className = 'prompt-suggester-item';
+      
+      // Highlight matching terms
+      const highlighted = highlightMatches(item.text, userInput);
+      suggestionItem.innerHTML = highlighted;
+      
+      suggestionItem.style.cssText = `
+        padding: 10px 12px;
+        cursor: pointer;
+        font-size: 13px;
+        color: var(--text-primary, #1f2937);
+        transition: background-color 0.15s ease;
+        border-bottom: 1px solid var(--border-xlight, #f3f4f6);
+      `;
+
+      suggestionItem.addEventListener('mouseenter', () => {
+        suggestionItem.style.backgroundColor = 'var(--surface-hover, #f9fafb)';
+      });
+
+      suggestionItem.addEventListener('mouseleave', () => {
+        suggestionItem.style.backgroundColor = 'transparent';
+      });
+
+      suggestionItem.addEventListener('click', () => {
+        // Clear the input and insert the full question
+        if (element.contentEditable === 'true' || element.isContentEditable) {
+          element.textContent = item.text;
+          // Move cursor to end
+          const range = document.createRange();
+          const sel = window.getSelection();
+          range.selectNodeContents(element);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } else {
+          element.value = item.text;
+        }
+        
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        hidePopup();
+        element.focus();
+      });
+
+      contentDiv.appendChild(suggestionItem);
+    });
+
+    positionPopup(element);
+    popupElement.style.display = 'block';
+  }, 150); // 150ms debounce
+}
+
+/**
+ * Highlight matching words in the suggestion
+ */
+function highlightMatches(text, userInput) {
+  const inputWords = userInput.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+  
+  if (inputWords.length === 0) {
+    return escapeHtml(text);
+  }
+  
+  let highlighted = escapeHtml(text);
+  
+  inputWords.forEach(word => {
+    const regex = new RegExp(`(${escapeRegex(word)})`, 'gi');
+    highlighted = highlighted.replace(regex, '<strong style="font-weight: 600; color: var(--text-primary, #1f2937);">$1</strong>');
+  });
+  
+  return highlighted;
+}
+
+/**
+ * Escape HTML for safe insertion
+ */
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+/**
+ * Escape special regex characters
+ */
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
@@ -974,11 +1199,17 @@ function setupTextareaListener() {
 
     element.addEventListener('input', (event) => {
       const target = event.target;
+      const text = normalizeWhitespace(getElementText(target));
+      
       if (isInputEmpty(target)) {
+        maybeShowSuggestions(target, 'auto');
+      } else if (text.length >= 3) {
+        // Show autocomplete for queries with 3+ characters
         maybeShowSuggestions(target, 'auto');
       } else {
         hidePopup();
       }
+      
       handleInputChange(target);
     });
 
