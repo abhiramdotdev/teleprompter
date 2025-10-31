@@ -71,12 +71,16 @@
 
       .suggestion-header {
         display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
       .context-header {
         display: flex;
         justify-content: space-between;
         align-items: center;
         gap: 8px;
-        margin-bottom: 8px;
+        margin-bottom: 12px;
       }
 
       .context-meta {
@@ -87,21 +91,47 @@
       .context-questions {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 12px;
+        max-height: 400px;
+        overflow-y: auto;
+        padding-right: 8px;
+      }
+
+      .context-questions::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .context-questions::-webkit-scrollbar-track {
+        background: var(--tone-muted);
+        border-radius: 3px;
+      }
+
+      .context-questions::-webkit-scrollbar-thumb {
+        background: var(--tone-accent);
+        border-radius: 3px;
+      }
+
+      .context-questions::-webkit-scrollbar-thumb:hover {
+        background: var(--tone-accent);
+        opacity: 0.8;
       }
 
       .context-question {
-        padding: 10px;
+        padding: 12px;
         border-radius: 10px;
         background: var(--tone-muted);
         color: var(--tone-text);
         font-size: 0.8rem;
         line-height: 1.4;
         border: 1px solid var(--tone-muted);
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       }
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
+
+      .context-question:hover {
+        background: var(--tone-accent);
+        border-color: var(--tone-accent);
+        color: #fff;
       }
 
       #refreshSuggestionsBtn,
@@ -192,6 +222,12 @@
         font-size: 0.75rem;
         color: var(--tone-subtle);
         text-align: right;
+      }
+
+      .suggestions {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
       }
 
       .suggestion {
@@ -348,6 +384,48 @@
       .pattern-item button:hover {
         color: var(--tone-accent);
       }
+
+      .example-pattern {
+        padding: 4px 10px;
+        border: 1px solid var(--tone-accent);
+        background: transparent;
+        color: var(--tone-accent);
+        border-radius: 12px;
+        font-size: 0.7rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        font-weight: 500;
+      }
+
+      .example-pattern:hover {
+        background: var(--tone-accent);
+        color: white;
+      }
+
+      .file-upload-btn {
+        width: 100%;
+        padding: 10px;
+        border: 2px dashed var(--tone-accent);
+        background: transparent;
+        color: var(--tone-accent);
+        border-radius: 8px;
+        font-size: 0.85rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        font-weight: 500;
+        font-family: inherit;
+      }
+
+      .file-upload-btn:hover {
+        background: var(--tone-accent);
+        color: white;
+        border-style: solid;
+      }
+
+      .file-upload-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
     </style>
   </head>
   <body>
@@ -379,7 +457,6 @@
       <section class="section">
         <div class="context-header">
           <h2>Context Questions</h2>
-          <span class="context-meta" id="contextMeta">Waiting for context…</span>
         </div>
         <div class="context-questions" id="contextQuestions"></div>
         <p class="empty-state" id="contextEmpty">Browse a page to build cross-site questions.</p>
@@ -387,6 +464,9 @@
 
       <section class="section">
         <h2>Auto Redaction</h2>
+        <p class="help-text" style="font-size: 0.75rem; color: var(--tone-subtle); margin: 0 0 12px; line-height: 1.4;">
+          Add sensitive data types using natural language. AI will intelligently identify and redact matching content.
+        </p>
         <div class="redaction-controls">
           <div class="toggle">
             <span>Enable redaction</span>
@@ -394,12 +474,36 @@
           </div>
 
           <div class="redaction-input">
-            <input id="redactionInput" type="text" placeholder="Add sensitive pattern" />
+            <input id="redactionInput" type="text" placeholder="e.g., email addresses, phone numbers, API keys" />
             <button id="addRedactionBtn" type="button">Add</button>
           </div>
 
+          <div class="pattern-examples" style="margin: 8px 0; padding: 10px; background: var(--tone-muted); border-radius: 8px; font-size: 0.72rem;">
+            <div style="font-weight: 600; color: var(--tone-text); margin-bottom: 6px;">💡 Example patterns:</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+              <button class="example-pattern" data-pattern="email addresses">email addresses</button>
+              <button class="example-pattern" data-pattern="phone numbers">phone numbers</button>
+              <button class="example-pattern" data-pattern="API keys">API keys</button>
+              <button class="example-pattern" data-pattern="credit card numbers">credit cards</button>
+              <button class="example-pattern" data-pattern="social security numbers">SSN</button>
+              <button class="example-pattern" data-pattern="IP addresses">IP addresses</button>
+            </div>
+          </div>
+
           <div class="pattern-list" id="redactionList">
-            <p class="empty-state">No patterns yet.</p>
+            <p class="empty-state">No patterns yet. Add patterns above to start auto-redaction.</p>
+          </div>
+
+          <div class="file-redaction" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--tone-muted);">
+            <h3 style="font-size: 0.85rem; margin: 0 0 10px; color: var(--tone-text);">📄 Redact Files</h3>
+            <p class="help-text" style="font-size: 0.72rem; color: var(--tone-subtle); margin: 0 0 10px; line-height: 1.4;">
+              Upload files (PDF, Word, Excel, HTML, TXT) to redact sensitive information
+            </p>
+            <input type="file" id="fileUpload" accept=".pdf,.doc,.docx,.xls,.xlsx,.html,.htm,.txt" style="display: none;" />
+            <button id="uploadFileBtn" type="button" class="file-upload-btn">
+              <span style="margin-right: 6px;">📎</span> Choose File
+            </button>
+            <div id="fileStatus" style="margin-top: 8px; font-size: 0.75rem; color: var(--tone-subtle);"></div>
           </div>
         </div>
       </section>
