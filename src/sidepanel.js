@@ -1,39 +1,38 @@
-import { HistoryManager } from './lib/history-manager.js';
+import { RETENTION_DAYS } from './lib/page-insight-store.js';
 import { RedactionManager } from './lib/redaction-manager.js';
 
 const suggestionsContainer = document.getElementById('suggestions');
 const suggestionsEmpty = document.getElementById('suggestionsEmpty');
 const suggestionStatus = document.getElementById('suggestionStatus');
-const historyCountEl = document.getElementById('historyCount');
-const monthCountEl = document.getElementById('monthCount');
+const refreshSuggestionsBtn = document.getElementById('refreshSuggestionsBtn');
+const clearCacheBtn = document.getElementById('clearCacheBtn');
+const modelSectionEl = document.getElementById('modelSection');
+const modelStatusEl = document.getElementById('modelStatus');
+const modelDownloadBtn = document.getElementById('modelDownloadBtn');
+const modelProgressEl = document.getElementById('modelProgress');
+const modelProgressBarEl = document.getElementById('modelProgressBar');
+const modelProgressLabelEl = document.getElementById('modelProgressLabel');
+const contextListEl = document.getElementById('contextQuestions');
+const contextEmptyEl = document.getElementById('contextEmpty');
+const contextMetaEl = document.getElementById('contextMeta');
 const redactionToggle = document.getElementById('redactionToggle');
 const redactionInput = document.getElementById('redactionInput');
 const addRedactionBtn = document.getElementById('addRedactionBtn');
 const redactionList = document.getElementById('redactionList');
 
-const historyManager = new HistoryManager();
 const redactionManager = new RedactionManager();
+let modelApiConfig = null;
+let modelDownloadInProgress = false;
 
 async function init() {
-  await Promise.all([initializeHistory(), initializeRedaction(), initializeSuggestions()]);
+  await Promise.all([
+    initializeContextQuestions(),
+    initializeRedaction(),
+    initializeSuggestions(),
+    initializeModelDownload()
+  ]);
   chrome.storage.onChanged.addListener(handleStorageChange);
   registerUIHandlers();
-}
-
-async function initializeHistory() {
-  try {
-    const [allQueries, monthQueries] = await Promise.all([
-      historyManager.getAllGoogleSearches(),
-      historyManager.getSearchesFromLastMonth()
-    ]);
-
-    historyCountEl.textContent = allQueries.length;
-    monthCountEl.textContent = monthQueries.length;
-  } catch (error) {
-    historyCountEl.textContent = '–';
-    monthCountEl.textContent = '–';
-    console.error('Error loading history stats:', error);
-  }
 }
 
 async function initializeRedaction() {
@@ -46,7 +45,45 @@ async function initializeSuggestions() {
   renderSuggestions(data.latestSuggestions || [], data.latestSuggestionsMeta?.updatedAt || null);
 }
 
+async function initializeContextQuestions() {
+  const data = await getStorageValues(['contextQuestionBank', 'contextWindow']);
+  renderContextQuestions(data.contextQuestionBank || [], data.contextWindow || null);
+}
+
+async function initializeModelDownload() {
+  hideModelSection();
+
+  if (!modelStatusEl || !modelDownloadBtn) {
+    return;
+  }
+
+  modelApiConfig = detectModelApi();
+
+  if (!modelApiConfig) {
+    hideModelSection();
+    return;
+  }
+
+  modelDownloadBtn.textContent = modelApiConfig.actionLabel;
+  modelDownloadBtn.addEventListener('click', handleModelDownloadClick);
+
+  try {
+    await refreshModelAvailability();
+  } catch (error) {
+    console.error('Error checking model availability:', error);
+    hideModelSection();
+  }
+}
+
 function registerUIHandlers() {
+  if (refreshSuggestionsBtn) {
+    refreshSuggestionsBtn.addEventListener('click', handleRefreshSuggestionsClick);
+  }
+
+  if (clearCacheBtn) {
+    clearCacheBtn.addEventListener('click', handleClearCacheClick);
+  }
+
   redactionToggle.addEventListener('change', async () => {
     await redactionManager.setEnabled(redactionToggle.checked);
     updateRedactionUI();
@@ -73,6 +110,44 @@ async function handleAddPattern() {
     updateRedactionUI();
     notifyContentScripts({ type: 'REDACTION_PATTERNS_UPDATED' });
   }
+}
+
+async function handleClearCacheClick() {
+  if (!clearCacheBtn || clearCacheBtn.disabled) {
+    return;
+  }
+
+  const originalLabel = clearCacheBtn.textContent;
+  clearCacheBtn.disabled = true;
+  clearCacheBtn.textContent = 'Clearing…';
+
+  if (suggestionStatus) {
+    suggestionStatus.textContent = 'Clearing cache…';
+  }
+
+  const success = await clearSuggestionsViaContentScript();
+
+  if (success) {
+    chrome.storage.local.remove(['latestSuggestions', 'latestSuggestionsMeta'], () => {
+      if (chrome.runtime.lastError) {
+        console.error('Failed to remove published suggestions:', chrome.runtime.lastError);
+      }
+    });
+    renderSuggestions([], null);
+    if (suggestionStatus) {
+      suggestionStatus.textContent = 'Cache cleared';
+      setTimeout(() => {
+        if (suggestionStatus.textContent === 'Cache cleared') {
+          suggestionStatus.textContent = 'Waiting for context…';
+        }
+      }, 2000);
+    }
+  } else if (suggestionStatus) {
+    suggestionStatus.textContent = 'Failed to clear cache. Try again.';
+  }
+
+  clearCacheBtn.textContent = originalLabel;
+  clearCacheBtn.disabled = false;
 }
 
 function updateRedactionUI() {
@@ -124,6 +199,18 @@ function handleStorageChange(changes, areaName) {
       : readUpdatedAtFromDataset();
 
     renderSuggestions(suggestions, updatedAt);
+  }
+
+  if (changes.contextQuestionBank || changes.contextWindow) {
+    const questions = changes.contextQuestionBank
+      ? changes.contextQuestionBank.newValue || []
+      : readContextQuestionsFromDataset();
+
+    const windowMeta = changes.contextWindow
+      ? changes.contextWindow.newValue
+      : readContextMetaFromDataset();
+
+    renderContextQuestions(questions, windowMeta);
   }
 }
 
@@ -181,6 +268,50 @@ function formatUpdatedMessage(timestamp) {
   return `Updated ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+function renderContextQuestions(questions, windowMeta) {
+  if (!contextListEl || !contextEmptyEl) {
+    return;
+  }
+
+  contextListEl.innerHTML = '';
+  const items = Array.isArray(questions) ? questions.filter(Boolean) : [];
+
+  if (items.length === 0) {
+    contextEmptyEl.style.display = 'block';
+    contextListEl.dataset.items = '[]';
+    contextListEl.dataset.meta = JSON.stringify(windowMeta || {});
+  } else {
+    contextEmptyEl.style.display = 'none';
+    contextListEl.dataset.items = JSON.stringify(items);
+    contextListEl.dataset.meta = JSON.stringify(windowMeta || {});
+
+    items.slice(0, 20).forEach((question) => {
+      const row = document.createElement('div');
+      row.className = 'context-question';
+      row.textContent = question;
+      contextListEl.appendChild(row);
+    });
+  }
+
+  if (contextMetaEl) {
+    contextMetaEl.textContent = formatContextMeta(windowMeta, items.length);
+  }
+}
+
+function formatContextMeta(meta, questionCount) {
+  const retentionDays = Number.isFinite(meta?.retentionDays) ? meta.retentionDays : RETENTION_DAYS;
+  const pagesTracked = Number.isFinite(meta?.pageCount) ? meta.pageCount : 0;
+  const updatedAt = Number.isFinite(meta?.updatedAt) ? meta.updatedAt : null;
+
+  const windowLabel = `Last ${retentionDays} day${retentionDays === 1 ? '' : 's'}`;
+  const pageLabel = `${pagesTracked} page${pagesTracked === 1 ? '' : 's'} tracked`;
+  const freshness = questionCount === 0
+    ? 'Waiting for context…'
+    : formatUpdatedMessage(updatedAt);
+
+  return `${windowLabel} • ${pageLabel} • ${freshness}`;
+}
+
 function readSuggestionsFromDataset() {
   try {
     return JSON.parse(suggestionsContainer.dataset.items || '[]');
@@ -198,6 +329,30 @@ function readUpdatedAtFromDataset() {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function readContextQuestionsFromDataset() {
+  if (!contextListEl) {
+    return [];
+  }
+  try {
+    return JSON.parse(contextListEl.dataset.items || '[]');
+  } catch (error) {
+    return [];
+  }
+}
+
+function readContextMetaFromDataset() {
+  if (!contextListEl) {
+    return null;
+  }
+  try {
+    const raw = contextListEl.dataset.meta || '{}';
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 async function notifyContentScripts(message) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -209,6 +364,34 @@ async function notifyContentScripts(message) {
   }
 }
 
+async function refreshSuggestionsViaContentScript() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) {
+      return false;
+    }
+    const response = await chrome.tabs.sendMessage(tab.id, { type: 'REFRESH_SUGGESTIONS' });
+    return Boolean(response?.success);
+  } catch (error) {
+    console.error('Failed to refresh suggestions:', error);
+    return false;
+  }
+}
+
+async function clearSuggestionsViaContentScript() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) {
+      return false;
+    }
+    const response = await chrome.tabs.sendMessage(tab.id, { type: 'CLEAR_CACHE' });
+    return Boolean(response?.success);
+  } catch (error) {
+    console.error('Failed to clear suggestions cache:', error);
+    return false;
+  }
+}
+
 async function applySuggestionToActiveTab(suggestion) {
   const text = typeof suggestion === 'string' ? suggestion.trim() : '';
   if (!text) {
@@ -216,6 +399,35 @@ async function applySuggestionToActiveTab(suggestion) {
   }
 
   await notifyContentScripts({ type: 'APPLY_SUGGESTION', suggestion: text });
+}
+
+async function handleRefreshSuggestionsClick() {
+  if (!refreshSuggestionsBtn || refreshSuggestionsBtn.disabled) {
+    return;
+  }
+
+  const originalLabel = refreshSuggestionsBtn.textContent;
+  refreshSuggestionsBtn.disabled = true;
+  refreshSuggestionsBtn.textContent = 'Refreshing…';
+  if (suggestionStatus) {
+    suggestionStatus.textContent = 'Refreshing…';
+  }
+
+  const success = await refreshSuggestionsViaContentScript();
+
+  refreshSuggestionsBtn.textContent = originalLabel;
+  refreshSuggestionsBtn.disabled = false;
+
+  if (!success) {
+    if (suggestionStatus) {
+      suggestionStatus.textContent = 'Refresh failed. Try again.';
+    }
+    return;
+  }
+
+  if (suggestionStatus) {
+    suggestionStatus.textContent = 'Updated just now';
+  }
 }
 
 function getStorageValues(keys) {
@@ -233,12 +445,180 @@ function getStorageValues(keys) {
 
 function escapeHtml(value) {
   const text = String(value);
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  let result = '';
+
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    switch (char) {
+      case '&':
+        result += '&amp;';
+        break;
+      case '<':
+        result += '&lt;';
+        break;
+      case '>':
+        result += '&gt;';
+        break;
+      case '"':
+        result += '&quot;';
+        break;
+      case '\'':
+        result += '&#39;';
+        break;
+      default:
+        result += char;
+        break;
+    }
+  }
+
+  return result;
+}
+
+function detectModelApi() {
+  if ('Summarizer' in window) {
+    return {
+      api: window.Summarizer,
+      displayName: 'Summarizer',
+      actionLabel: 'Download summarizer model',
+      readyLabel: 'Summarizer ready'
+    };
+  }
+
+  const languageModel = window.ai?.languageModel ?? window.LanguageModel;
+  if (languageModel) {
+    return {
+      api: languageModel,
+      displayName: 'Language model',
+      actionLabel: 'Download language model',
+      readyLabel: 'Language model ready'
+    };
+  }
+
+  return null;
+}
+
+async function refreshModelAvailability() {
+  if (!modelApiConfig) {
+    return;
+  }
+
+  const availability = await modelApiConfig.api.availability();
+  applyModelAvailability(availability);
+}
+
+function applyModelAvailability(state) {
+  switch (state) {
+    case 'downloaded':
+      hideModelSection();
+      break;
+    case 'downloading':
+      showModelSection();
+      modelStatusEl.textContent = `${modelApiConfig.displayName} is downloading…`;
+      modelDownloadBtn.textContent = 'Show download progress';
+      modelDownloadBtn.disabled = false;
+      showModelProgress(0);
+      break;
+    case 'downloadable':
+      showModelSection();
+      modelStatusEl.textContent = `${modelApiConfig.displayName} needs to be downloaded before use.`;
+      modelDownloadBtn.textContent = modelApiConfig.actionLabel;
+      modelDownloadBtn.disabled = false;
+      hideModelProgress();
+      break;
+    default:
+      hideModelSection();
+      break;
+  }
+}
+
+async function handleModelDownloadClick() {
+  if (!modelApiConfig || modelDownloadInProgress) {
+    return;
+  }
+
+  showModelSection();
+  modelDownloadInProgress = true;
+  modelDownloadBtn.disabled = true;
+  modelDownloadBtn.textContent = 'Downloading…';
+  showModelProgress(0);
+
+  try {
+    const session = await modelApiConfig.api.create({
+      monitor(monitor) {
+        monitor.addEventListener('downloadprogress', (event) => {
+          const ratio = typeof event.loaded === 'number' ? event.loaded : 0;
+          const percent = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+          updateModelProgress(percent);
+        });
+      }
+    });
+
+    updateModelProgress(100);
+
+    if (typeof session?.destroy === 'function') {
+      session.destroy();
+    }
+  } catch (error) {
+    console.error('Model download failed:', error);
+    modelStatusEl.textContent = 'Model download failed. Please try again.';
+    modelDownloadBtn.textContent = 'Retry download';
+    modelDownloadBtn.disabled = false;
+    hideModelProgress();
+    modelDownloadInProgress = false;
+    return;
+  }
+
+  modelDownloadInProgress = false;
+  await refreshModelAvailability();
+}
+
+function showModelProgress(initialPercent = 0) {
+  if (modelProgressEl) {
+    modelProgressEl.hidden = false;
+  }
+  if (modelProgressLabelEl) {
+    modelProgressLabelEl.hidden = false;
+  }
+  updateModelProgress(initialPercent);
+}
+
+function updateModelProgress(percent) {
+  if (!modelProgressBarEl || !modelProgressLabelEl) {
+    return;
+  }
+
+  const bounded = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
+  modelProgressBarEl.style.width = `${bounded}%`;
+  modelProgressLabelEl.textContent = `${bounded}%`;
+}
+
+function hideModelProgress() {
+  if (modelProgressEl) {
+    modelProgressEl.hidden = true;
+  }
+  if (modelProgressLabelEl) {
+    modelProgressLabelEl.hidden = true;
+    modelProgressLabelEl.textContent = '';
+  }
+  if (modelProgressBarEl) {
+    modelProgressBarEl.style.width = '0%';
+  }
+  if (modelProgressBarEl) {
+    modelProgressBarEl.style.width = '0%';
+  }
+}
+
+function showModelSection() {
+  if (modelSectionEl) {
+    modelSectionEl.hidden = false;
+  }
+}
+
+function hideModelSection() {
+  if (modelSectionEl) {
+    modelSectionEl.hidden = true;
+  }
+  hideModelProgress();
 }
 
 init();

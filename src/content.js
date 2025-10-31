@@ -109,6 +109,16 @@ let supportLogged = false;
 // Initialize redaction manager
 redactionManager.init();
 
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') {
+    return;
+  }
+
+  if (changes.latestPageInsight) {
+    suggestionEngine.invalidateCache();
+  }
+});
+
 /**
  * Get cached suggestions from storage
  */
@@ -125,10 +135,15 @@ async function getCachedSuggestions() {
       
       if (cachedSuggestions && cacheTimestamp) {
         const age = Date.now() - cacheTimestamp;
+  console.info('[Content] Found cached suggestions', { cachedSuggestions, age });
         if (age < CACHE_DURATION) {
           resolve(cachedSuggestions);
           return;
+        } else {
+          console.info('[Content] Cache expired, will regenerate');
         }
+      } else {
+  console.info('[Content] No cached suggestions found');
       }
       
       resolve(null);
@@ -140,6 +155,7 @@ async function getCachedSuggestions() {
  * Save suggestions to storage
  */
 async function saveCachedSuggestions(suggestions) {
+  console.info('[Content] Saving cached suggestions', { suggestions });
   return new Promise((resolve) => {
     chrome.storage.local.set({
       cachedSuggestions: suggestions,
@@ -147,6 +163,30 @@ async function saveCachedSuggestions(suggestions) {
     }, () => {
       if (chrome.runtime.lastError) {
         console.error('Error saving to storage:', chrome.runtime.lastError);
+      }
+      resolve();
+    });
+  });
+}
+
+async function clearCachedSuggestions() {
+  console.info('[Content] Clearing cached suggestions');
+  return new Promise((resolve) => {
+    chrome.storage.local.remove(['cachedSuggestions', 'cacheTimestamp'], () => {
+      if (chrome.runtime.lastError) {
+        console.error('Error clearing cached suggestions:', chrome.runtime.lastError);
+      }
+      resolve();
+    });
+  });
+}
+
+async function clearPublishedSuggestions() {
+  console.info('[Content] Clearing published suggestions');
+  return new Promise((resolve) => {
+    chrome.storage.local.remove([SUGGESTION_SHARE_KEY, SUGGESTION_META_KEY], () => {
+      if (chrome.runtime.lastError) {
+        console.error('Error clearing published suggestions:', chrome.runtime.lastError);
       }
       resolve();
     });
@@ -223,9 +263,17 @@ function publishSuggestions(suggestions) {
     lastPublishedSignature = signature;
   }
 
+  console.info('[Content] Publishing suggestions to storage', {
+    keys: Object.keys(payload),
+    count: normalized.length,
+    suggestions: normalized
+  });
+
   chrome.storage.local.set(payload, () => {
     if (chrome.runtime.lastError) {
       console.error('Error publishing suggestions:', chrome.runtime.lastError);
+    } else {
+      console.info('[Content] Storage update complete', { keys: Object.keys(payload) });
     }
   });
 
@@ -829,6 +877,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       userDismissed = false;
       insertSuggestion(target, message.suggestion);
     }
+  } else if (message.type === 'REFRESH_SUGGESTIONS') {
+    (async () => {
+      try {
+        suggestionEngine.invalidateCache();
+        await clearCachedSuggestions();
+        console.info('[Content] Refreshing suggestions on demand');
+        const refreshed = await suggestionEngine.generateSuggestions();
+        const normalized = publishSuggestions(refreshed || []);
+        if (normalized.length) {
+          await saveCachedSuggestions(normalized);
+        }
+        console.info('[Content] Refresh complete', { count: normalized.length });
+        sendResponse({ success: true, count: normalized.length });
+      } catch (error) {
+        console.error('Error refreshing suggestions on demand:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  } else if (message.type === 'CLEAR_CACHE') {
+    (async () => {
+      try {
+        suggestionEngine.invalidateCache();
+        await clearCachedSuggestions();
+        await clearPublishedSuggestions();
+        lastPublishedSignature = '';
+        console.info('[Content] Cleared suggestion cache and published keys');
+        sendResponse({ success: true });
+      } catch (error) {
+        console.error('Error clearing suggestions cache:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
   }
 });
 

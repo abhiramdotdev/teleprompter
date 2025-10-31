@@ -69,10 +69,129 @@
         margin-bottom: 8px;
       }
 
-      .suggestions {
+      .suggestion-header {
+        display: flex;
+      .context-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .context-meta {
+        font-size: 0.72rem;
+        color: var(--tone-subtle);
+      }
+
+      .context-questions {
         display: flex;
         flex-direction: column;
         gap: 8px;
+      }
+
+      .context-question {
+        padding: 10px;
+        border-radius: 10px;
+        background: var(--tone-muted);
+        color: var(--tone-text);
+        font-size: 0.8rem;
+        line-height: 1.4;
+        border: 1px solid var(--tone-muted);
+      }
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      #refreshSuggestionsBtn,
+      #clearCacheBtn {
+        border: none;
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 0.2s ease;
+      }
+
+      #refreshSuggestionsBtn {
+        background: var(--tone-accent);
+        color: #fff;
+      }
+
+      #clearCacheBtn {
+        background: transparent;
+        color: var(--tone-accent);
+        border: 1px solid var(--tone-accent);
+      }
+
+      #refreshSuggestionsBtn[disabled],
+      #clearCacheBtn[disabled] {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      #refreshSuggestionsBtn:not([disabled]):hover,
+      #clearCacheBtn:not([disabled]):hover {
+        opacity: 0.85;
+      }
+
+      .model-section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .model-status {
+        font-size: 0.8rem;
+        color: var(--tone-subtle);
+      }
+
+      #modelDownloadBtn {
+        border: none;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        background: var(--tone-accent);
+        color: #fff;
+        cursor: pointer;
+        transition: opacity 0.2s ease;
+      }
+
+      #modelDownloadBtn[disabled] {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      #modelDownloadBtn:not([disabled]):hover {
+        opacity: 0.85;
+      }
+
+      .model-progress {
+        position: relative;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--tone-muted);
+        overflow: hidden;
+      }
+
+      .model-progress-bar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        border-radius: 999px;
+        background: var(--tone-accent);
+        transition: width 0.2s ease;
+      }
+
+      .model-progress-label {
+        font-size: 0.75rem;
+        color: var(--tone-subtle);
+        text-align: right;
       }
 
       .suggestion {
@@ -234,23 +353,36 @@
   <body>
     <div class="panel">
       <section class="section">
-        <span class="section-status" id="suggestionStatus">Waiting for context…</span>
+        <div class="suggestion-header">
+          <span class="section-status" id="suggestionStatus">Waiting for context…</span>
+          <div class="suggestion-actions">
+            <button id="clearCacheBtn" type="button">Clear cache</button>
+            <button id="refreshSuggestionsBtn" type="button">Refresh suggestions</button>
+          </div>
+        </div>
         <div class="suggestions" id="suggestions"></div>
         <p class="empty-state" id="suggestionsEmpty">Suggestions appear when you open a supported assistant.</p>
       </section>
 
-      <section class="section">
-        <h2>Search History</h2>
-        <div class="stats">
-          <div class="stat-row">
-            <span>Total Google searches</span>
-            <strong id="historyCount">-</strong>
+      <section class="section" id="modelSection" hidden>
+        <h2>On-device AI Model</h2>
+        <div class="model-section">
+          <p class="model-status" id="modelStatus">Checking availability…</p>
+          <button id="modelDownloadBtn" type="button">Download model</button>
+          <div class="model-progress" id="modelProgress" hidden>
+            <div class="model-progress-bar" id="modelProgressBar"></div>
           </div>
-          <div class="stat-row">
-            <span>Last 30 days</span>
-            <strong id="monthCount">-</strong>
-          </div>
+          <span class="model-progress-label" id="modelProgressLabel" hidden>0%</span>
         </div>
+      </section>
+
+      <section class="section">
+        <div class="context-header">
+          <h2>Context Questions</h2>
+          <span class="context-meta" id="contextMeta">Waiting for context…</span>
+        </div>
+        <div class="context-questions" id="contextQuestions"></div>
+        <p class="empty-state" id="contextEmpty">Browse a page to build cross-site questions.</p>
       </section>
 
       <section class="section">
