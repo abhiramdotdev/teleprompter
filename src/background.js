@@ -38,35 +38,109 @@ const processingStatus = new Map(); // url -> {status, queuedAt, message}
 async function setupOffscreenDocument() {
   const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_DOCUMENT_PATH);
   
-  // Check if offscreen document already exists
-  const existingContexts = await chrome.runtime.getContexts({
-    contextTypes: ['OFFSCREEN_DOCUMENT'],
-    documentUrls: [offscreenUrl]
+  console.info('[Background] Setting up offscreen document', {
+    path: OFFSCREEN_DOCUMENT_PATH,
+    fullUrl: offscreenUrl
   });
+  
+  // Verify the offscreen HTML file exists by trying to fetch it
+  try {
+    const testFetch = await fetch(offscreenUrl);
+    if (!testFetch.ok) {
+      console.error('[Background] Offscreen document file not accessible:', {
+        status: testFetch.status,
+        statusText: testFetch.statusText,
+        url: offscreenUrl
+      });
+      throw new Error(`Offscreen document file not found or not accessible: ${testFetch.status} ${testFetch.statusText}`);
+    }
+    console.info('[Background] Offscreen document file is accessible');
+  } catch (fetchError) {
+    console.error('[Background] Failed to verify offscreen document file:', {
+      error: fetchError.message,
+      url: offscreenUrl
+    });
+    throw new Error(`Cannot access offscreen document: ${fetchError.message}`);
+  }
+  
+  // Check if offscreen document already exists
+  try {
+    const existingContexts = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT'],
+      documentUrls: [offscreenUrl]
+    });
 
-  if (existingContexts.length > 0) {
-    console.info('[Background] Offscreen document already exists');
-    return;
+    if (existingContexts.length > 0) {
+      console.info('[Background] Offscreen document already exists');
+      return;
+    }
+  } catch (error) {
+    console.warn('[Background] Failed to check existing offscreen contexts:', error);
   }
 
   // Avoid creating multiple documents concurrently
   if (creating) {
+    console.info('[Background] Already creating offscreen document, waiting...');
     await creating;
     return;
   }
 
   console.info('[Background] Creating offscreen document');
   
-  creating = chrome.offscreen.createDocument({
-    url: OFFSCREEN_DOCUMENT_PATH,
-    reasons: ['DOM_PARSER'],
-    justification: 'Process page content in background independent of tab reloads'
-  });
+  try {
+    console.info('[Background] Creating offscreen document with params:', {
+      url: OFFSCREEN_DOCUMENT_PATH,
+      reasons: ['DOM_PARSER'],
+      justification: 'Process page content in background independent of tab reloads'
+    });
+    
+    creating = chrome.offscreen.createDocument({
+      url: OFFSCREEN_DOCUMENT_PATH,
+      reasons: ['DOM_PARSER'],
+      justification: 'Process page content in background independent of tab reloads'
+    });
 
-  await creating;
-  creating = null;
-  
-  console.info('[Background] Offscreen document created successfully');
+    console.info('[Background] Waiting for document creation...');
+    await creating;
+    creating = null;
+    
+    console.info('[Background] Offscreen document created successfully');
+    
+    // Give offscreen document time to initialize
+    console.info('[Background] Waiting 100ms for initialization...');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    console.info('[Background] Initialization wait complete');
+    
+  } catch (error) {
+    creating = null;
+    console.error('[Background] Failed to create offscreen document:', {
+      errorName: error.name,
+      errorMessage: error.message,
+      errorStack: error.stack,
+      errorString: String(error),
+      errorJSON: JSON.stringify(error, Object.getOwnPropertyNames(error)),
+      path: OFFSCREEN_DOCUMENT_PATH,
+      fullUrl: offscreenUrl,
+      chromeRuntimeError: chrome.runtime.lastError
+    });
+    
+    // Check if it's because one already exists (race condition)
+    try {
+      const existingContexts = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT'],
+        documentUrls: [offscreenUrl]
+      });
+      
+      if (existingContexts.length > 0) {
+        console.info('[Background] Offscreen document exists despite error (race condition resolved)');
+        return;
+      }
+    } catch (checkError) {
+      console.error('[Background] Failed to verify offscreen document:', checkError);
+    }
+    
+    throw new Error(`Offscreen document creation failed: ${error.message}`);
+  }
 }
 
 /**
@@ -103,9 +177,30 @@ async function queuePageProcessing(url, html, title) {
 
   try {
     // Ensure offscreen document exists
+    console.info('[Background] Step 1: Ensuring offscreen document exists');
     await setupOffscreenDocument();
+    console.info('[Background] Step 2: Offscreen document setup complete');
+
+    // Verify offscreen document is ready before sending message
+    const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_DOCUMENT_PATH);
+    console.info('[Background] Step 3: Verifying offscreen document', { offscreenUrl });
+    
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT'],
+      documentUrls: [offscreenUrl]
+    });
+
+    console.info('[Background] Step 4: Found contexts', {
+      count: contexts.length,
+      contexts: contexts.map(c => ({ documentUrl: c.documentUrl, contextType: c.contextType }))
+    });
+
+    if (contexts.length === 0) {
+      throw new Error('Offscreen document not available after setup');
+    }
 
     // Send to offscreen document for processing
+    console.info('[Background] Step 5: Sending message to offscreen document');
     const response = await chrome.runtime.sendMessage({
       target: 'offscreen',
       type: 'PROCESS_PAGE',
@@ -115,6 +210,12 @@ async function queuePageProcessing(url, html, title) {
         title,
         timestamp: Date.now()
       }
+    });
+
+    console.info('[Background] Step 6: Received response from offscreen', { 
+      success: response?.success,
+      hasResult: !!response?.result,
+      error: response?.error
     });
 
     if (response?.success) {
@@ -128,9 +229,20 @@ async function queuePageProcessing(url, html, title) {
     }
 
   } catch (error) {
-    console.error('[Background] Failed to queue page:', error);
+    console.error('[Background] Failed to queue page:', {
+      errorName: error.name,
+      errorMessage: error.message,
+      errorStack: error.stack,
+      errorString: String(error),
+      url,
+      chromeRuntimeError: chrome.runtime.lastError
+    });
     processingStatus.delete(url);
-    throw error;
+    
+    return {
+      status: 'error',
+      message: `Failed to queue processing: ${error.message}`
+    };
   }
 }
 
