@@ -69,10 +69,187 @@
         margin-bottom: 8px;
       }
 
-      .suggestions {
+      .suggestion-header {
         display: flex;
         flex-direction: column;
         gap: 8px;
+      }
+
+      .context-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .context-meta {
+        font-size: 0.72rem;
+        color: var(--tone-subtle);
+      }
+
+      .context-questions {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-height: 400px;
+        overflow-y: auto;
+        padding-right: 8px;
+      }
+
+      .context-questions::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .context-questions::-webkit-scrollbar-track {
+        background: var(--tone-muted);
+        border-radius: 3px;
+      }
+
+      .context-questions::-webkit-scrollbar-thumb {
+        background: var(--tone-accent);
+        border-radius: 3px;
+      }
+
+      .context-questions::-webkit-scrollbar-thumb:hover {
+        background: var(--tone-accent);
+        opacity: 0.8;
+      }
+
+      .context-question {
+        padding: 12px;
+        border-radius: 10px;
+        background: var(--tone-muted);
+        color: var(--tone-text);
+        font-size: 0.8rem;
+        line-height: 1.4;
+        border: 1px solid var(--tone-muted);
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+      }
+
+      .context-question:hover {
+        background: var(--tone-accent);
+        border-color: var(--tone-accent);
+        color: #fff;
+      }
+
+      #refreshSuggestionsBtn,
+      #clearCacheBtn {
+        border: none;
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 0.2s ease;
+      }
+
+      #refreshSuggestionsBtn {
+        background: var(--tone-accent);
+        color: #fff;
+      }
+
+      #clearCacheBtn {
+        background: transparent;
+        color: var(--tone-accent);
+        border: 1px solid var(--tone-accent);
+      }
+
+      #refreshSuggestionsBtn[disabled],
+      #clearCacheBtn[disabled] {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      #refreshSuggestionsBtn:not([disabled]):hover,
+      #clearCacheBtn:not([disabled]):hover {
+        opacity: 0.85;
+      }
+
+      .model-section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .model-status {
+        font-size: 0.8rem;
+        color: var(--tone-subtle);
+      }
+
+      #modelDownloadBtn {
+        border: none;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        background: var(--tone-accent);
+        color: #fff;
+        cursor: pointer;
+        transition: opacity 0.2s ease;
+      }
+
+      #modelDownloadBtn[disabled] {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      #modelDownloadBtn:not([disabled]):hover {
+        opacity: 0.85;
+      }
+
+      .model-progress {
+        position: relative;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--tone-muted);
+        overflow: hidden;
+      }
+
+      .model-progress-bar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        border-radius: 999px;
+        background: var(--tone-accent);
+        transition: width 0.2s ease;
+      }
+
+      .model-progress-label {
+        font-size: 0.75rem;
+        color: var(--tone-subtle);
+        text-align: right;
+      }
+
+      .suggestions {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-height: 600px;
+        overflow-y: auto;
+        padding-right: 8px;
+      }
+
+      .suggestions::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .suggestions::-webkit-scrollbar-track {
+        background: var(--tone-muted);
+        border-radius: 3px;
+      }
+
+      .suggestions::-webkit-scrollbar-thumb {
+        background: var(--tone-accent);
+        border-radius: 3px;
+      }
+
+      .suggestions::-webkit-scrollbar-thumb:hover {
+        background: var(--tone-accent);
+        opacity: 0.8;
       }
 
       .suggestion {
@@ -229,45 +406,243 @@
       .pattern-item button:hover {
         color: var(--tone-accent);
       }
+
+      .example-pattern {
+        padding: 4px 10px;
+        border: 1px solid var(--tone-accent);
+        background: transparent;
+        color: var(--tone-accent);
+        border-radius: 12px;
+        font-size: 0.7rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        font-weight: 500;
+      }
+
+      .example-pattern:hover {
+        background: var(--tone-accent);
+        color: white;
+      }
+
+      .file-upload-btn {
+        width: 100%;
+        padding: 10px;
+        border: 2px dashed var(--tone-accent);
+        background: transparent;
+        color: var(--tone-accent);
+        border-radius: 8px;
+        font-size: 0.85rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        font-weight: 500;
+        font-family: inherit;
+      }
+
+      .file-upload-btn:hover {
+        background: var(--tone-accent);
+        color: white;
+        border-style: solid;
+      }
+
+      .file-upload-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      /* Tabs styling */
+      .tabs {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 16px;
+        border-bottom: 2px solid var(--tone-muted);
+      }
+
+      .tab {
+        flex: 1;
+        padding: 10px 16px;
+        border: none;
+        background: transparent;
+        color: var(--tone-subtle);
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        border-bottom: 3px solid transparent;
+        transition: all 0.2s ease;
+        font-family: inherit;
+        position: relative;
+        margin-bottom: -2px;
+      }
+
+      .tab:hover {
+        color: var(--tone-text);
+        background: var(--tone-muted);
+      }
+
+      .tab.active {
+        color: var(--tone-accent);
+        border-bottom-color: var(--tone-accent);
+        background: transparent;
+      }
+
+      .tab-content {
+        display: none;
+      }
+
+      .tab-content.active {
+        display: block;
+      }
+
+      .tab-badge {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 2px 6px;
+        background: var(--tone-accent);
+        color: white;
+        font-size: 0.7rem;
+        border-radius: 10px;
+        font-weight: 700;
+      }
     </style>
   </head>
   <body>
     <div class="panel">
       <section class="section">
-        <span class="section-status" id="suggestionStatus">Waiting for context…</span>
-        <div class="suggestions" id="suggestions"></div>
-        <p class="empty-state" id="suggestionsEmpty">Suggestions appear when you open a supported assistant.</p>
-      </section>
+        <div class="tabs">
+          <button class="tab active" data-tab="suggestions">
+            💡 Suggestions
+          </button>
+          <button class="tab" data-tab="redaction">
+            🔒 Redaction
+          </button>
+          <button class="tab" data-tab="settings">
+            ⚙️ Settings
+          </button>
+        </div>
 
-      <section class="section">
-        <h2>Search History</h2>
-        <div class="stats">
-          <div class="stat-row">
-            <span>Total Google searches</span>
-            <strong id="historyCount">-</strong>
+        <!-- Suggestions Tab Content -->
+        <div id="suggestionsTab" class="tab-content active">
+          <div class="suggestion-header">
+            <h2 style="margin: 0 0 8px; font-size: 0.875rem; font-weight: 600;">Smart Suggestions</h2>
+            <span class="section-status" id="suggestionStatus">Waiting for context…</span>
+            <div class="suggestion-actions">
+              <button id="clearCacheBtn" type="button">Clear cache</button>
+              <button id="refreshSuggestionsBtn" type="button">Refresh suggestions</button>
+            </div>
           </div>
-          <div class="stat-row">
-            <span>Last 30 days</span>
-            <strong id="monthCount">-</strong>
+          <div class="suggestions" id="suggestions"></div>
+          <p class="empty-state" id="suggestionsEmpty">Suggestions appear when you browse pages.</p>
+          
+          <!-- Model Download Section (inside suggestions tab) -->
+          <div id="modelSection" hidden style="margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--tone-muted);">
+            <h3 style="font-size: 0.85rem; margin: 0 0 10px; color: var(--tone-text);">🤖 On-device AI Model</h3>
+            <div class="model-section">
+              <p class="model-status" id="modelStatus">Checking availability…</p>
+              <button id="modelDownloadBtn" type="button">Download model</button>
+              <div class="model-progress" id="modelProgress" hidden>
+                <div class="model-progress-bar" id="modelProgressBar"></div>
+              </div>
+              <span class="model-progress-label" id="modelProgressLabel" hidden>0%</span>
+            </div>
           </div>
         </div>
-      </section>
 
-      <section class="section">
-        <h2>Auto Redaction</h2>
-        <div class="redaction-controls">
-          <div class="toggle">
-            <span>Enable redaction</span>
-            <input type="checkbox" id="redactionToggle" />
+        <!-- Redaction Tab Content -->
+        <div id="redactionTab" class="tab-content">
+          <h2 style="margin: 0 0 12px;">Auto Redaction</h2>
+          <p class="help-text" style="font-size: 0.75rem; color: var(--tone-subtle); margin: 0 0 12px; line-height: 1.4;">
+            Add sensitive data types using natural language. AI will intelligently identify and redact matching content.
+          </p>
+          <div class="redaction-controls">
+            <div class="toggle">
+              <span>Enable redaction</span>
+              <input type="checkbox" id="redactionToggle" />
+            </div>
+
+            <div style="display: flex; gap: 8px; margin-top: 8px;">
+              <button id="undoRedactionBtn" type="button" disabled
+                      style="flex: 1; border: 1px solid var(--tone-accent); border-radius: 8px; padding: 8px 12px; font-size: 0.75rem; font-weight: 600; background: transparent; color: var(--tone-accent); cursor: pointer; transition: all 0.2s ease;">
+                ↶ Undo Redaction
+              </button>
+              <span id="undoStatus" style="flex: 1; font-size: 0.72rem; color: var(--tone-subtle); display: flex; align-items: center; justify-content: center;"></span>
+            </div>
+
+            <div class="redaction-input">
+              <input id="redactionInput" type="text" placeholder="e.g., email addresses, phone numbers, API keys" />
+              <button id="addRedactionBtn" type="button">Add</button>
+            </div>
+
+            <div class="pattern-examples" style="margin: 8px 0; padding: 10px; background: var(--tone-muted); border-radius: 8px; font-size: 0.72rem;">
+              <div style="font-weight: 600; color: var(--tone-text); margin-bottom: 6px;">💡 Example patterns:</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                <button class="example-pattern" data-pattern="email addresses">email addresses</button>
+                <button class="example-pattern" data-pattern="phone numbers">phone numbers</button>
+                <button class="example-pattern" data-pattern="API keys">API keys</button>
+                <button class="example-pattern" data-pattern="credit card numbers">credit cards</button>
+                <button class="example-pattern" data-pattern="social security numbers">SSN</button>
+                <button class="example-pattern" data-pattern="IP addresses">IP addresses</button>
+              </div>
+            </div>
+
+            <div class="pattern-list" id="redactionList">
+              <p class="empty-state">No patterns yet. Add patterns above to start auto-redaction.</p>
+            </div>
+
+            <div class="file-redaction" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--tone-muted);">
+              <h3 style="font-size: 0.85rem; margin: 0 0 10px; color: var(--tone-text);">📄 Redact Files</h3>
+              <p class="help-text" style="font-size: 0.72rem; color: var(--tone-subtle); margin: 0 0 10px; line-height: 1.4;">
+                Upload files (PDF, Word, Excel, HTML, TXT) to redact sensitive information
+              </p>
+              <input type="file" id="fileUpload" accept=".pdf,.doc,.docx,.xls,.xlsx,.html,.htm,.txt" style="display: none;" />
+              <button id="uploadFileBtn" type="button" class="file-upload-btn">
+                <span style="margin-right: 6px;">📎</span> Choose File
+              </button>
+              <div id="fileStatus" style="margin-top: 8px; font-size: 0.75rem; color: var(--tone-subtle);"></div>
+            </div>
           </div>
+        </div>
 
-          <div class="redaction-input">
-            <input id="redactionInput" type="text" placeholder="Add sensitive pattern" />
-            <button id="addRedactionBtn" type="button">Add</button>
-          </div>
+        <!-- Settings Tab Content -->
+        <div id="settingsTab" class="tab-content">
+          <h2 style="margin: 0 0 12px;">Settings</h2>
+          <div class="settings-container" style="display: flex; flex-direction: column; gap: 16px;">
+            <div class="setting-item">
+              <label for="debounceTime" style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--tone-text);">
+                Debounce Time (ms)
+              </label>
+              <p style="font-size: 0.72rem; color: var(--tone-subtle); margin: 0 0 8px; line-height: 1.3;">
+                Delay before processing after typing stops
+              </p>
+              <input type="number" id="debounceTime" min="100" max="5000" step="100" value="500" 
+                     style="width: 100%; border: 1px solid var(--tone-muted); border-radius: 8px; padding: 8px 10px; background: var(--tone-bg); color: var(--tone-text); font-size: 0.8rem;" />
+            </div>
 
-          <div class="pattern-list" id="redactionList">
-            <p class="empty-state">No patterns yet.</p>
+            <div class="setting-item">
+              <label for="cacheValidity" style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--tone-text);">
+                Cache Validity (minutes)
+              </label>
+              <p style="font-size: 0.72rem; color: var(--tone-subtle); margin: 0 0 8px; line-height: 1.3;">
+                How long to keep cached suggestions
+              </p>
+              <input type="number" id="cacheValidity" min="1" max="60" step="1" value="2" 
+                     style="width: 100%; border: 1px solid var(--tone-muted); border-radius: 8px; padding: 8px 10px; background: var(--tone-bg); color: var(--tone-text); font-size: 0.8rem;" />
+            </div>
+
+            <div class="setting-item">
+              <label for="maxSuggestions" style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--tone-text);">
+                Max Suggestions
+              </label>
+              <p style="font-size: 0.72rem; color: var(--tone-subtle); margin: 0 0 8px; line-height: 1.3;">
+                Maximum number of suggestions to show
+              </p>
+              <input type="number" id="maxSuggestions" min="3" max="20" step="1" value="5" 
+                     style="width: 100%; border: 1px solid var(--tone-muted); border-radius: 8px; padding: 8px 10px; background: var(--tone-bg); color: var(--tone-text); font-size: 0.8rem;" />
+            </div>
+
+            <button id="saveSettingsBtn" type="button" 
+                    style="border: none; border-radius: 8px; padding: 10px 12px; font-size: 0.8rem; font-weight: 600; background: var(--tone-accent); color: #fff; cursor: pointer; transition: opacity 0.2s ease;">
+              Save Settings
+            </button>
+            <div id="settingsStatus" style="font-size: 0.75rem; color: var(--tone-subtle); text-align: center;"></div>
           </div>
         </div>
       </section>

@@ -97,6 +97,7 @@ function hostnameMatches(host, pattern) {
 const SUGGESTION_SHARE_KEY = 'latestSuggestions';
 const SUGGESTION_META_KEY = 'latestSuggestionsMeta';
 const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes
+const QUESTION_BANK_KEY = 'contextQuestionBank';
 
 let popupElement = null;
 let currentTextarea = null;
@@ -105,9 +106,50 @@ let activeRequestId = 0;
 let userDismissed = false;
 let lastPublishedSignature = '';
 let supportLogged = false;
+let questionBank = []; // Local cache of question bank
+let autocompleteTimeout = null;
 
 // Initialize redaction manager
 redactionManager.init();
+
+// Load question bank
+async function loadQuestionBank() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get([QUESTION_BANK_KEY], (result) => {
+      if (chrome.runtime.lastError) {
+        console.error('Error loading question bank:', chrome.runtime.lastError);
+        resolve([]);
+        return;
+      }
+      
+      const bank = Array.isArray(result[QUESTION_BANK_KEY]) ? result[QUESTION_BANK_KEY] : [];
+      console.info('[Content] Loaded question bank', { count: bank.length });
+      questionBank = bank;
+      resolve(bank);
+    });
+  });
+}
+
+// Listen for question bank updates
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') {
+    return;
+  }
+
+  if (changes.latestPageInsight) {
+    suggestionEngine.invalidateCache();
+  }
+
+  if (changes[QUESTION_BANK_KEY]) {
+    questionBank = Array.isArray(changes[QUESTION_BANK_KEY].newValue) 
+      ? changes[QUESTION_BANK_KEY].newValue 
+      : [];
+    console.info('[Content] Question bank updated', { count: questionBank.length });
+  }
+});
+
+// Initialize question bank on load
+loadQuestionBank();
 
 /**
  * Get cached suggestions from storage
@@ -125,10 +167,15 @@ async function getCachedSuggestions() {
       
       if (cachedSuggestions && cacheTimestamp) {
         const age = Date.now() - cacheTimestamp;
+  console.info('[Content] Found cached suggestions', { cachedSuggestions, age });
         if (age < CACHE_DURATION) {
           resolve(cachedSuggestions);
           return;
+        } else {
+          console.info('[Content] Cache expired, will regenerate');
         }
+      } else {
+  console.info('[Content] No cached suggestions found');
       }
       
       resolve(null);
@@ -140,6 +187,7 @@ async function getCachedSuggestions() {
  * Save suggestions to storage
  */
 async function saveCachedSuggestions(suggestions) {
+  console.info('[Content] Saving cached suggestions', { suggestions });
   return new Promise((resolve) => {
     chrome.storage.local.set({
       cachedSuggestions: suggestions,
@@ -147,6 +195,30 @@ async function saveCachedSuggestions(suggestions) {
     }, () => {
       if (chrome.runtime.lastError) {
         console.error('Error saving to storage:', chrome.runtime.lastError);
+      }
+      resolve();
+    });
+  });
+}
+
+async function clearCachedSuggestions() {
+  console.info('[Content] Clearing cached suggestions');
+  return new Promise((resolve) => {
+    chrome.storage.local.remove(['cachedSuggestions', 'cacheTimestamp'], () => {
+      if (chrome.runtime.lastError) {
+        console.error('Error clearing cached suggestions:', chrome.runtime.lastError);
+      }
+      resolve();
+    });
+  });
+}
+
+async function clearPublishedSuggestions() {
+  console.info('[Content] Clearing published suggestions');
+  return new Promise((resolve) => {
+    chrome.storage.local.remove([SUGGESTION_SHARE_KEY, SUGGESTION_META_KEY], () => {
+      if (chrome.runtime.lastError) {
+        console.error('Error clearing published suggestions:', chrome.runtime.lastError);
       }
       resolve();
     });
@@ -223,9 +295,17 @@ function publishSuggestions(suggestions) {
     lastPublishedSignature = signature;
   }
 
+  console.info('[Content] Publishing suggestions to storage', {
+    keys: Object.keys(payload),
+    count: normalized.length,
+    suggestions: normalized
+  });
+
   chrome.storage.local.set(payload, () => {
     if (chrome.runtime.lastError) {
       console.error('Error publishing suggestions:', chrome.runtime.lastError);
+    } else {
+      console.info('[Content] Storage update complete', { keys: Object.keys(payload) });
     }
   });
 
@@ -247,34 +327,45 @@ function publishSuggestions(suggestions) {
 function createPopup() {
   const popup = document.createElement('div');
   popup.className = 'prompt-suggester-popup';
+  
+  // Detect if page prefers dark mode
+  const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const bgColor = isDark ? 'rgba(17, 24, 39, 0.85)' : 'rgba(255, 255, 255, 0.85)';
+  const borderColor = isDark ? 'rgba(31, 41, 55, 0.8)' : 'rgba(227, 230, 248, 0.8)';
+  const textPrimary = isDark ? '#e5e7ff' : '#1f2937';
+  const textSecondary = isDark ? '#9ca3c4' : '#6b7280';
+  
   popup.style.cssText = `
     position: fixed;
     display: none;
-    background: var(--main-surface-primary, #fff);
-    border: 1px solid var(--border-light, #e5e7eb);
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    background: ${bgColor};
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid ${borderColor};
+    border-radius: 12px;
+    box-shadow: 0 8px 32px rgba(15, 23, 42, 0.18);
     z-index: 999999;
-    max-height: 300px;
+    max-height: 320px;
     overflow-y: auto;
-    min-width: 250px;
-    max-width: 400px;
+    min-width: 280px;
+    max-width: 420px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    transition: opacity 0.2s ease, transform 0.2s ease;
   `;
   
   const header = document.createElement('div');
   header.className = 'prompt-suggester-header';
   header.style.cssText = `
     padding: 8px 12px;
-    border-bottom: 1px solid var(--border-light, #e5e7eb);
+    border-bottom: 1px solid ${borderColor};
     font-size: 11px;
     font-weight: 600;
-    color: var(--text-secondary, #6b7280);
+    color: ${textSecondary};
     text-transform: uppercase;
     letter-spacing: 0.5px;
     position: sticky;
     top: 0;
-    background: var(--main-surface-primary, #fff);
+    background: ${bgColor};
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -289,12 +380,21 @@ function createPopup() {
   closeButton.style.cssText = `
     border: none;
     background: transparent;
-    color: var(--text-secondary, #6b7280);
+    color: ${textSecondary};
     font-size: 16px;
     line-height: 1;
     cursor: pointer;
     padding: 0 4px;
+    transition: color 0.2s ease;
   `;
+  
+  closeButton.addEventListener('mouseover', () => {
+    closeButton.style.color = textPrimary;
+  });
+  
+  closeButton.addEventListener('mouseout', () => {
+    closeButton.style.color = textSecondary;
+  });
 
   closeButton.addEventListener('click', () => {
     userDismissed = true;
@@ -320,11 +420,28 @@ function positionPopup(target) {
   const rect = target.getBoundingClientRect();
   const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
   const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
-  const tentativeTop = rect.bottom + scrollTop + 8;
-  let tentativeLeft = rect.left + scrollLeft;
-
+  
+  const popupHeight = popupElement.offsetHeight || 320;
   const popupWidth = popupElement.offsetWidth || 300;
+  const viewportHeight = window.innerHeight;
   const viewportWidth = document.documentElement.clientWidth;
+  
+  // Check if we should position above or below
+  const spaceBelow = viewportHeight - rect.bottom;
+  const spaceAbove = rect.top;
+  const shouldPositionAbove = spaceBelow < popupHeight + 16 && spaceAbove > spaceBelow;
+  
+  let tentativeTop;
+  if (shouldPositionAbove) {
+    // Position above the input
+    tentativeTop = rect.top + scrollTop - popupHeight - 8;
+  } else {
+    // Position below the input
+    tentativeTop = rect.bottom + scrollTop + 8;
+  }
+  
+  // Horizontal positioning
+  let tentativeLeft = rect.left + scrollLeft;
   const maxLeft = scrollLeft + viewportWidth - popupWidth - 16;
   const minLeft = scrollLeft + 16;
 
@@ -563,11 +680,322 @@ function maybeShowSuggestions(element, reason = 'auto') {
     return;
   }
 
-  if (!isInputEmpty(element)) {
+  const isEmpty = isInputEmpty(element);
+  
+  if (isEmpty) {
+    showSuggestions(element, reason);
+  } else {
+    // Check if we should show autocomplete
+    const text = normalizeWhitespace(getElementText(element));
+    if (text.length >= 3) {
+      showAutocompleteSuggestions(element, text);
+    }
+  }
+}
+
+/**
+ * Score a question against user input for fuzzy matching
+ */
+function scoreQuestion(userInput, question) {
+  const inputWords = userInput.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+  const questionWords = question.toLowerCase().split(/\s+/);
+  
+  if (inputWords.length === 0) {
+    return 0;
+  }
+  
+  let score = 0;
+  
+  inputWords.forEach(inputWord => {
+    questionWords.forEach((qWord, qIndex) => {
+      if (qWord === inputWord) {
+        score += 10; // Exact match
+        score += (questionWords.length - qIndex) * 0.1; // Position bonus (earlier = better)
+      } else if (qWord.includes(inputWord)) {
+        score += 5; // Partial match
+      } else if (inputWord.includes(qWord) && qWord.length >= 3) {
+        score += 3; // Reverse partial
+      } else if (qWord.startsWith(inputWord)) {
+        score += 7; // Prefix match
+      }
+    });
+  });
+  
+  // Bonus for matching multiple words
+  const matchedWords = inputWords.filter(inputWord => 
+    questionWords.some(qWord => qWord.includes(inputWord) || inputWord.includes(qWord))
+  );
+  score += matchedWords.length * 2;
+  
+  return score;
+}
+
+/**
+ * Show autocomplete suggestions filtered from question bank
+ */
+async function showAutocompleteSuggestions(element, userInput) {
+  if (!element || !userInput || userInput.length < 3) {
+    hidePopup();
     return;
   }
 
-  showSuggestions(element, reason);
+  // Clear any pending autocomplete timeout
+  if (autocompleteTimeout) {
+    clearTimeout(autocompleteTimeout);
+  }
+
+  // Debounce autocomplete by 150ms
+  autocompleteTimeout = setTimeout(async () => {
+    if (!questionBank || questionBank.length === 0) {
+      await loadQuestionBank();
+    }
+
+    if (questionBank.length === 0) {
+      hidePopup();
+      return;
+    }
+
+    // Score and filter questions
+    const scoredQuestions = questionBank
+      .map(question => ({
+        text: question,
+        score: scoreQuestion(userInput, question),
+        type: 'match'
+      }))
+      .filter(item => item.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5); // Show up to 5 matches
+
+    // Show autocomplete results
+    if (!popupElement) {
+      popupElement = createPopup();
+    }
+
+    currentTextarea = element;
+    const contentDiv = popupElement.querySelector('#promptSuggesterContent');
+    contentDiv.innerHTML = '';
+
+    // Detect dark mode
+    const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const bgColor = isDark ? 'rgba(17, 24, 39, 0.85)' : 'rgba(255, 255, 255, 0.85)';
+    const bgHover = isDark ? 'rgba(31, 41, 55, 0.95)' : 'rgba(245, 247, 255, 0.95)';
+    const borderColor = isDark ? 'rgba(31, 41, 55, 0.8)' : 'rgba(227, 230, 248, 0.8)';
+    const textPrimary = isDark ? '#e5e7ff' : '#1f2937';
+    const textSecondary = isDark ? '#9ca3c4' : '#6b7280';
+    const accentColor = isDark ? '#818cf8' : '#4f46e5';
+
+    // Show question bank matches immediately
+    if (scoredQuestions.length > 0) {
+      renderSuggestions(contentDiv, scoredQuestions, userInput, element, isDark, bgHover, borderColor, textPrimary, textSecondary, accentColor);
+      
+      positionPopup(element);
+      
+      // Smooth fade-in animation
+      popupElement.style.opacity = '0';
+      popupElement.style.transform = 'translateY(-4px)';
+      popupElement.style.display = 'block';
+      
+      requestAnimationFrame(() => {
+        popupElement.style.opacity = '1';
+        popupElement.style.transform = 'translateY(0)';
+      });
+    }
+
+    // Generate AI completion asynchronously if query is long enough
+    if (userInput.length >= 5) {
+      // Add loading indicator after 500ms if AI hasn't responded yet
+      const loadingTimeout = setTimeout(() => {
+        if (popupElement && popupElement.style.display === 'block') {
+          const loadingDiv = document.createElement('div');
+          loadingDiv.id = 'ai-completion-loader';
+          loadingDiv.style.cssText = `
+            padding: 10px 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border-top: 1px solid ${borderColor};
+            font-size: 11px;
+            color: ${textSecondary};
+          `;
+          
+          const spinner = document.createElement('div');
+          spinner.style.cssText = `
+            width: 12px;
+            height: 12px;
+            border: 2px solid ${borderColor};
+            border-top-color: ${accentColor};
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+          `;
+          
+          const text = document.createElement('span');
+          text.textContent = 'Generating AI suggestion...';
+          
+          loadingDiv.appendChild(spinner);
+          loadingDiv.appendChild(text);
+          contentDiv.insertBefore(loadingDiv, contentDiv.firstChild);
+        }
+      }, 500);
+
+      try {
+        const aiCompletion = await generateCompletion(userInput);
+        clearTimeout(loadingTimeout);
+        
+        // Remove loading indicator
+        const loader = contentDiv.querySelector('#ai-completion-loader');
+        if (loader) {
+          loader.remove();
+        }
+
+        // Add AI completion if available
+        if (aiCompletion && aiCompletion.length > 0 && popupElement.style.display === 'block') {
+          const aiSuggestion = {
+            text: userInput + ' ' + aiCompletion,
+            type: 'completion',
+            completion: aiCompletion
+          };
+          
+          // Prepend AI suggestion
+          const allSuggestions = [aiSuggestion, ...scoredQuestions];
+          contentDiv.innerHTML = '';
+          renderSuggestions(contentDiv, allSuggestions, userInput, element, isDark, bgHover, borderColor, textPrimary, textSecondary, accentColor);
+        }
+      } catch (error) {
+        clearTimeout(loadingTimeout);
+        console.error('[AI Completion] Error:', error);
+        
+        // Remove loading indicator on error
+        const loader = contentDiv.querySelector('#ai-completion-loader');
+        if (loader) {
+          loader.remove();
+        }
+      }
+    }
+
+    // If no results at all, hide popup
+    if (scoredQuestions.length === 0) {
+      hidePopup();
+    }
+  }, 300); // 300ms debounce for smoother experience
+}
+
+/**
+ * Render suggestion items
+ */
+function renderSuggestions(container, suggestions, userInput, element, isDark, bgHover, borderColor, textPrimary, textSecondary, accentColor) {
+  suggestions.forEach((item, index) => {
+    const suggestionItem = document.createElement('div');
+    suggestionItem.className = 'prompt-suggester-item';
+    
+    if (item.type === 'completion') {
+      // AI completion - show with special styling
+      const contentContainer = document.createElement('div');
+      
+      const label = document.createElement('div');
+      label.style.cssText = `
+        font-size: 10px;
+        color: ${accentColor};
+        font-weight: 600;
+        margin-bottom: 4px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+      `;
+      label.textContent = '✨ AI Suggestion';
+      
+      const textDiv = document.createElement('div');
+      textDiv.innerHTML = `<span style="color: ${textSecondary};">${escapeHtml(userInput)}</span><span style="color: ${textPrimary};"> ${escapeHtml(item.completion)}</span>`;
+      
+      contentContainer.appendChild(label);
+      contentContainer.appendChild(textDiv);
+      suggestionItem.appendChild(contentContainer);
+    } else {
+      // Question bank match - show with highlighting
+      const highlighted = highlightMatches(item.text, userInput);
+      suggestionItem.innerHTML = highlighted;
+    }
+    
+    suggestionItem.style.cssText = `
+      padding: 10px 12px;
+      cursor: pointer;
+      font-size: 13px;
+      color: ${textPrimary};
+      transition: all 0.15s ease;
+      border-bottom: ${index < suggestions.length - 1 ? `1px solid ${borderColor}` : 'none'};
+      line-height: 1.4;
+    `;
+
+    suggestionItem.addEventListener('mouseenter', () => {
+      suggestionItem.style.backgroundColor = bgHover;
+      suggestionItem.style.transform = 'translateX(2px)';
+    });
+
+    suggestionItem.addEventListener('mouseleave', () => {
+      suggestionItem.style.backgroundColor = 'transparent';
+      suggestionItem.style.transform = 'translateX(0)';
+    });
+
+    suggestionItem.addEventListener('click', () => {
+      // Insert the suggestion
+      if (element.contentEditable === 'true' || element.isContentEditable) {
+        element.textContent = item.text;
+        // Move cursor to end
+        const range = document.createRange();
+        const sel = window.getSelection();
+        range.selectNodeContents(element);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        element.value = item.text;
+      }
+      
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      hidePopup();
+      element.focus();
+    });
+
+    container.appendChild(suggestionItem);
+  });
+}
+
+/**
+ * Highlight matching words in the suggestion
+ */
+function highlightMatches(text, userInput) {
+  const inputWords = userInput.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+  
+  if (inputWords.length === 0) {
+    return escapeHtml(text);
+  }
+  
+  // Detect dark mode for accent color
+  const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const accentColor = isDark ? '#818cf8' : '#4f46e5';
+  
+  let highlighted = escapeHtml(text);
+  
+  inputWords.forEach(word => {
+    const regex = new RegExp(`(${escapeRegex(word)})`, 'gi');
+    highlighted = highlighted.replace(regex, `<strong style="font-weight: 600; color: ${accentColor};">$1</strong>`);
+  });
+  
+  return highlighted;
+}
+
+/**
+ * Escape HTML for safe insertion
+ */
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+/**
+ * Escape special regex characters
+ */
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
@@ -664,30 +1092,37 @@ function insertSuggestion(element, suggestion) {
  * Hide popup on click outside or Escape key
  */
 function hidePopup() {
-  if (popupElement) {
-    popupElement.style.display = 'none';
+  if (popupElement && popupElement.style.display !== 'none') {
+    // Smooth fade-out animation
+    popupElement.style.opacity = '0';
+    popupElement.style.transform = 'translateY(-4px)';
+    
+    setTimeout(() => {
+      if (popupElement) {
+        popupElement.style.display = 'none';
+      }
+    }, 200); // Match transition duration
   }
 }
 
 /**
  * Apply redaction to text if enabled
+ * Returns an object with { text, redacted, method }
  */
 async function applyRedaction(text) {
   if (!text || text.trim() === '') {
-    return text;
+    return { text, redacted: false };
   }
   
   console.log('[Redaction] Applying redaction to text (length:', text.length, ')');
-  console.log('[Redaction] Input text:', text);
   
   try {
-    const redactedText = await redactionManager.redactText(text);
-    console.log('[Redaction] Redacted text:', redactedText);
-    console.log('[Redaction] Text changed:', text !== redactedText);
-    return redactedText;
+    const result = await redactionManager.redactText(text);
+    console.log('[Redaction] Result:', result);
+    return result;
   } catch (error) {
     console.error('[Redaction] Error applying redaction:', error);
-    return text;
+    return { text, redacted: false, error: error.message };
   }
 }
 
@@ -697,6 +1132,229 @@ async function applyRedaction(text) {
 let redactionTimeout = null;
 let lastRedactedValue = '';
 let lastProcessedText = '';
+let redactionIndicator = null;
+let aiSession = null; // Cache AI session for completions
+
+/**
+ * Get or create AI session for completions
+ */
+async function getAISession() {
+  if (aiSession) {
+    return aiSession;
+  }
+
+  try {
+    if (!window.LanguageModel) {
+      console.log('[AI Completion] LanguageModel API not available');
+      return null;
+    }
+
+    const availability = await window.LanguageModel.availability();
+    if (availability === 'no' || availability === 'unavailable') {
+      console.log('[AI Completion] Model not available:', availability);
+      return null;
+    }
+
+    // Ensure question bank is loaded
+    if (!questionBank || questionBank.length === 0) {
+      await loadQuestionBank();
+    }
+
+    // Get question bank examples for context
+    const exampleQuestions = questionBank.length > 0
+      ? questionBank.slice(0, 15).map(q => `  - ${q.text}`).join('\n')
+      : '  - What is this page about?\n  - Summarize the main points\n  - What are the key features?';
+
+    aiSession = await window.LanguageModel.create({
+      initialPrompts: [
+        { 
+          role: 'system', 
+          content: `You are a helpful assistant that completes user queries naturally and intelligently. Your goal is to complete partial sentences or questions into full, coherent, and contextually relevant statements.
+
+Here are examples of typical questions users ask:
+${exampleQuestions}
+
+When given a partial query, analyze the context and pattern, then provide a completion that:
+1. Forms a complete, grammatically correct sentence
+2. Aligns with similar questions from the examples above
+3. Is natural and conversational
+4. Focuses on information-seeking or analytical queries
+
+Only provide the completion text (the words that come after the user's input). Do not repeat the user's input. Keep completions concise and natural.`
+        }
+      ]
+    });
+
+    console.log('[AI Completion] Session created successfully with question bank context');
+    return aiSession;
+  } catch (error) {
+    console.error('[AI Completion] Error creating session:', error);
+    return null;
+  }
+}
+
+/**
+ * Generate AI completion for partial query
+ */
+async function generateCompletion(partialQuery) {
+  try {
+    const session = await getAISession();
+    if (!session) {
+      return null;
+    }
+
+    const prompt = `Complete this query naturally (provide only the completion, not the full query): "${partialQuery}"`;
+    const result = await session.prompt(prompt);
+    
+    if (result && result.trim()) {
+      // Clean up the result - remove quotes and the original query if repeated
+      let completion = result.trim()
+        .replace(/^["']|["']$/g, '') // Remove surrounding quotes
+        .replace(new RegExp(`^${escapeRegex(partialQuery)}\\s*`, 'i'), ''); // Remove repeated input
+      
+      return completion;
+    }
+    
+    return null;
+  } catch (error) {
+    console.error('[AI Completion] Error generating completion:', error);
+    return null;
+  }
+}
+
+/**
+ * Create or get the redaction loading indicator
+ */
+function getRedactionIndicator() {
+  if (redactionIndicator && document.body.contains(redactionIndicator)) {
+    return redactionIndicator;
+  }
+
+  const indicator = document.createElement('div');
+  indicator.id = 'redaction-indicator';
+  
+  // Detect if page prefers dark mode
+  const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const bgColor = isDark ? '#111827' : '#ffffff';
+  const textColor = isDark ? '#e5e7ff' : '#1f2937';
+  const accentColor = isDark ? '#818cf8' : '#4f46e5';
+  const borderColor = isDark ? '#1f2937' : '#e3e6f8';
+  
+  indicator.style.cssText = `
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: ${bgColor};
+    color: ${textColor};
+    padding: 12px 18px;
+    border-radius: 12px;
+    border: 1px solid ${borderColor};
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    z-index: 2147483647;
+    display: none;
+    align-items: center;
+    gap: 10px;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+    opacity: 0;
+    transform: translateY(10px);
+  `;
+
+  // Add spinner
+  const spinner = document.createElement('div');
+  spinner.style.cssText = `
+    width: 16px;
+    height: 16px;
+    border: 2px solid ${isDark ? 'rgba(229, 231, 255, 0.3)' : 'rgba(79, 70, 229, 0.3)'};
+    border-top-color: ${accentColor};
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  `;
+
+  // Add animation keyframes
+  const style = document.createElement('style');
+  style.textContent = `
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  `;
+  document.head.appendChild(style);
+
+  const text = document.createElement('span');
+  text.textContent = 'Redacting sensitive data...';
+
+  indicator.appendChild(spinner);
+  indicator.appendChild(text);
+  document.body.appendChild(indicator);
+
+  redactionIndicator = indicator;
+  return indicator;
+}
+
+/**
+ * Show redaction indicator
+ */
+function showRedactionIndicator() {
+  const indicator = getRedactionIndicator();
+  indicator.style.display = 'flex';
+  // Trigger reflow
+  void indicator.offsetWidth;
+  indicator.style.opacity = '1';
+  indicator.style.transform = 'translateY(0)';
+}
+
+/**
+ * Hide redaction indicator
+ */
+function hideRedactionIndicator(success = true, message = null) {
+  const indicator = getRedactionIndicator();
+  
+  if (message) {
+    // Show success/error message briefly
+    const text = indicator.querySelector('span');
+    const spinner = indicator.querySelector('div');
+    
+    if (spinner) spinner.style.display = 'none';
+    if (text) text.textContent = message;
+    
+    // Detect dark mode for success/error colors
+    const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    
+    if (success) {
+      indicator.style.background = isDark ? '#065f46' : '#d1fae5';
+      indicator.style.color = isDark ? '#d1fae5' : '#065f46';
+      indicator.style.borderColor = isDark ? '#047857' : '#a7f3d0';
+    } else {
+      indicator.style.background = isDark ? '#991b1b' : '#fee2e2';
+      indicator.style.color = isDark ? '#fee2e2' : '#991b1b';
+      indicator.style.borderColor = isDark ? '#dc2626' : '#fca5a5';
+    }
+    
+    setTimeout(() => {
+      indicator.style.opacity = '0';
+      indicator.style.transform = 'translateY(10px)';
+      setTimeout(() => {
+        indicator.style.display = 'none';
+        // Reset to default styles
+        const bgColor = isDark ? '#111827' : '#ffffff';
+        const textColor = isDark ? '#e5e7ff' : '#1f2937';
+        const borderColor = isDark ? '#1f2937' : '#e3e6f8';
+        indicator.style.background = bgColor;
+        indicator.style.color = textColor;
+        indicator.style.borderColor = borderColor;
+        if (spinner) spinner.style.display = 'block';
+      }, 300);
+    }, 2000);
+  } else {
+    indicator.style.opacity = '0';
+    indicator.style.transform = 'translateY(10px)';
+    setTimeout(() => {
+      indicator.style.display = 'none';
+    }, 300);
+  }
+}
 
 async function handleInputChange(element) {
   // Skip if redaction is not enabled
@@ -716,6 +1374,9 @@ async function handleInputChange(element) {
   redactionTimeout = setTimeout(async () => {
     console.log('[Redaction] Timer expired, processing text...');
     
+    // Show loading indicator
+    showRedactionIndicator();
+    
     try {
       let currentText = '';
       
@@ -728,22 +1389,25 @@ async function handleInputChange(element) {
         console.log('[Redaction] Extracted from textarea');
       }
 
-      console.log('[Redaction] Current text (length:', currentText.length, '):', currentText);
+      console.log('[Redaction] Current text (length:', currentText.length, ')');
 
       // Skip if text hasn't changed or is same as last processed
       if (!currentText || currentText.trim() === '') {
         console.log('[Redaction] Skipping - text is empty');
+        hideRedactionIndicator();
         return;
       }
       
       if (currentText === lastProcessedText) {
         console.log('[Redaction] Skipping - text unchanged from last processing');
+        hideRedactionIndicator();
         return;
       }
 
       // Skip if already redacted
       if (currentText === lastRedactedValue) {
         console.log('[Redaction] Skipping - text already redacted');
+        hideRedactionIndicator();
         return;
       }
 
@@ -751,12 +1415,12 @@ async function handleInputChange(element) {
       console.log('[Redaction] Processing new text...');
 
       // Apply redaction
-      const redactedText = await applyRedaction(currentText);
+      const result = await applyRedaction(currentText);
       
       // Only update if text actually changed
-      if (redactedText !== currentText) {
+      if (result.redacted) {
         console.log('[Redaction] Text was modified, updating element');
-        lastRedactedValue = redactedText;
+        lastRedactedValue = result.text;
         
         // Update element with redacted text
         if (element.contentEditable === 'true' || element.isContentEditable) {
@@ -766,47 +1430,44 @@ async function handleInputChange(element) {
           const cursorOffset = range ? range.startOffset : 0;
           
           console.log('[Redaction] Updating contenteditable, cursor at:', cursorOffset);
-          element.textContent = redactedText;
+          element.textContent = result.text;
           
           // Restore cursor position
           try {
             const newRange = document.createRange();
             const textNode = element.firstChild || element;
-            const offset = Math.min(cursorOffset, redactedText.length);
+            const offset = Math.min(cursorOffset, result.text.length);
             newRange.setStart(textNode, offset);
             newRange.collapse(true);
             selection.removeAllRanges();
             selection.addRange(newRange);
-            console.log('[Redaction] Cursor restored to:', offset);
-          } catch (e) {
-            console.error('[Redaction] Failed to restore cursor:', e);
-            element.focus();
+          } catch (error) {
+            console.error('[Redaction] Error restoring cursor:', error);
           }
           
-          // Trigger events for ProseMirror
-          element.dispatchEvent(new InputEvent('input', { bubbles: true }));
-          element.dispatchEvent(new Event('change', { bubbles: true }));
+          // Trigger input events
+          element.dispatchEvent(new Event('input', { bubbles: true }));
         } else {
-          // For textarea, preserve cursor position
-          const cursorPos = element.selectionStart;
-          console.log('[Redaction] Updating textarea, cursor at:', cursorPos);
-          element.value = redactedText;
+          const cursorPos = element.selectionStart || 0;
+          element.value = result.text;
           element.setSelectionRange(cursorPos, cursorPos);
-          
-          // Trigger input event
           element.dispatchEvent(new Event('input', { bubbles: true }));
         }
         
-        // Update last processed to avoid re-processing
-        lastProcessedText = redactedText;
-        console.log('[Redaction] ✓ Redaction complete');
+        console.log('[Redaction] Text updated successfully');
+        
+        // Show success message
+        const methodLabel = result.method === 'ai' ? 'AI-powered' : 'Pattern-based';
+        hideRedactionIndicator(true, `✓ Redacted (${methodLabel})`);
       } else {
-        console.log('[Redaction] No changes needed - text unchanged after redaction');
+        console.log('[Redaction] No sensitive data found');
+        hideRedactionIndicator(true, '✓ No sensitive data detected');
       }
     } catch (error) {
-      console.error('[Redaction] Error handling input change:', error);
+      console.error('[Redaction] Error processing text:', error);
+      hideRedactionIndicator(false, '✗ Redaction failed');
     }
-  }, 10000); // Wait 10 seconds after user stops typing
+  }, 10000); // 10 second debounce
 }
 
 /**
@@ -829,6 +1490,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       userDismissed = false;
       insertSuggestion(target, message.suggestion);
     }
+  } else if (message.type === 'REFRESH_SUGGESTIONS') {
+    (async () => {
+      try {
+        suggestionEngine.invalidateCache();
+        await clearCachedSuggestions();
+        console.info('[Content] Refreshing suggestions on demand');
+        const refreshed = await suggestionEngine.generateSuggestions();
+        const normalized = publishSuggestions(refreshed || []);
+        if (normalized.length) {
+          await saveCachedSuggestions(normalized);
+        }
+        console.info('[Content] Refresh complete', { count: normalized.length });
+        sendResponse({ success: true, count: normalized.length });
+      } catch (error) {
+        console.error('Error refreshing suggestions on demand:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  } else if (message.type === 'CLEAR_CACHE') {
+    (async () => {
+      try {
+        suggestionEngine.invalidateCache();
+        await clearCachedSuggestions();
+        await clearPublishedSuggestions();
+        lastPublishedSignature = '';
+        console.info('[Content] Cleared suggestion cache and published keys');
+        sendResponse({ success: true });
+      } catch (error) {
+        console.error('Error clearing suggestions cache:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
   }
 });
 
@@ -892,11 +1587,17 @@ function setupTextareaListener() {
 
     element.addEventListener('input', (event) => {
       const target = event.target;
+      const text = normalizeWhitespace(getElementText(target));
+      
       if (isInputEmpty(target)) {
+        maybeShowSuggestions(target, 'auto');
+      } else if (text.length >= 3) {
+        // Show autocomplete for queries with 3+ characters
         maybeShowSuggestions(target, 'auto');
       } else {
         hidePopup();
       }
+      
       handleInputChange(target);
     });
 

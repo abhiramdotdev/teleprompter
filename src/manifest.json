@@ -2,18 +2,17 @@
   "manifest_version": 3,
   "name": "Prompt Suggester",
   "version": "1.0.0",
-  "description": "AI-powered prompt suggestions based on your search history",
+  "description": "AI-powered prompt suggestions grounded in the pages you browse",
   "permissions": [
-    "history",
-    "bookmarks",
-    "readingList",
     "storage",
     "activeTab",
     "scripting",
     "tabs",
-    "sidePanel"
+    "sidePanel",
+    "offscreen"
   ],
   "host_permissions": [
+    "<all_urls>",
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",
     "https://www.perplexity.ai/*",
@@ -28,6 +27,16 @@
   "content_scripts": [
     {
       "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/page-capture.js"
+      ],
+      "run_at": "document_idle",
+      "type": "module"
+    },
+    {
+      "matches": [
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
         "https://www.perplexity.ai/*",
@@ -38,7 +47,8 @@
       "js": [
         "src/content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "type": "module"
     }
   ],
   "action": {

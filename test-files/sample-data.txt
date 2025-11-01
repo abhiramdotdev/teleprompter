@@ -1,0 +1,32 @@
+Company Contact Information
+
+Main Office
+Email: contact@acmecorp.com
+Phone: 555-123-4567
+Address: 123 Business Plaza, Tech City, CA 94000
+
+Support Team
+Email: support@acmecorp.com
+Phone: 555-987-6543
+Emergency Hotline: 555-111-2222
+
+Development Access
+API Key: sk-proj-abc123def456ghi789jkl012mno345pqr678
+Production Token: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
+Database Connection: postgresql://admin:P@ssw0rd123@db.acmecorp.com:5432/production
+
+Personal Information
+Employee ID: EMP-2024-0042
+Social Security: 123-45-6789
+Credit Card: 4532-1234-5678-9012
+
+Network Details
+Server IP: 192.168.1.100
+External IP: 203.0.113.45
+VPN Address: 10.0.0.50
+
+Additional Contacts
+CEO Email: ceo@acmecorp.com
+CFO Email: finance@acmecorp.com
+HR Phone: 555-444-3333
+Legal Department: legal@acmecorp.com

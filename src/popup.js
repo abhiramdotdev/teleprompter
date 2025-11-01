@@ -1,157 +1,209 @@
-import { HistoryManager } from './lib/history-manager.js';
+import { RETENTION_DAYS } from './lib/page-insight-store.js';
 import { RedactionManager } from './lib/redaction-manager.js';
 
 const statusEl = document.getElementById('status');
-const historyCountEl = document.getElementById('historyCount');
-const monthCountEl = document.getElementById('monthCount');
-const queriesListEl = document.getElementById('queriesList');
-const testBtn = document.getElementById('testBtn');
+const pageCountEl = document.getElementById('pageCount');
+const questionCountEl = document.getElementById('questionCount');
+const contextMetaEl = document.getElementById('contextMeta');
+const questionsListEl = document.getElementById('questionList');
 
-// Redaction UI elements
 const redactionToggle = document.getElementById('redactionToggle');
 const redactionInput = document.getElementById('redactionInput');
 const addRedactionBtn = document.getElementById('addRedactionBtn');
 const redactionList = document.getElementById('redactionList');
 
-const historyManager = new HistoryManager();
 const redactionManager = new RedactionManager();
 
-// Initialize popup
 async function init() {
   try {
-    statusEl.textContent = 'Fetching search history...';
-    statusEl.className = 'mb-4 p-3 bg-blue-50 border border-blue-200 rounded text-sm text-blue-700';
-    
-    // Initialize redaction manager
+    updateStatus('Loading browsing context…', 'info');
     await redactionManager.init();
-    
-    // Get history stats
-    const allQueries = await historyManager.getAllGoogleSearches();
-    const monthQueries = await historyManager.getSearchesFromLastMonth();
-    
-    historyCountEl.textContent = allQueries.length;
-    monthCountEl.textContent = monthQueries.length;
-    
-    // Get top queries from last month
-    const topQueries = await historyManager.getTopSearches(5);
-    
-    if (topQueries.length > 0) {
-      queriesListEl.innerHTML = topQueries
-        .map(q => `<div class="text-xs text-gray-700 p-2 bg-gray-50 rounded">${q}</div>`)
-        .join('');
-    } else {
-      queriesListEl.innerHTML = '<p class="text-xs text-gray-400">No searches found in last 30 days</p>';
-    }
-    
-    // Initialize redaction UI
+    await refreshContextSummary();
     updateRedactionUI();
-    
-    statusEl.textContent = 'Ready!';
-    statusEl.className = 'mb-4 p-3 bg-green-50 border border-green-200 rounded text-sm text-green-700';
+    registerRedactionHandlers();
+    updateStatus('Ready!', 'success');
   } catch (error) {
     console.error('Error initializing popup:', error);
-    statusEl.textContent = `Error: ${error.message}`;
-    statusEl.className = 'mb-4 p-3 bg-red-50 border border-red-200 rounded text-sm text-red-700';
+    updateStatus(`Error: ${error.message}`, 'error');
   }
 }
 
-// Test button
-testBtn.addEventListener('click', async () => {
-  const topQueries = await historyManager.getTopSearches(3);
-  alert('Top 3 searches:\n' + topQueries.join('\n'));
-});
+async function refreshContextSummary() {
+  const data = await readStorage(['contextWindow', 'contextQuestionBank']);
+  const windowMeta = data.contextWindow || {};
+  const questions = Array.isArray(data.contextQuestionBank) ? data.contextQuestionBank : [];
 
-// Redaction toggle
-redactionToggle.addEventListener('change', async () => {
-  await redactionManager.setEnabled(redactionToggle.checked);
-  updateRedactionUI();
-  
-  // Notify content script
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab) {
-    chrome.tabs.sendMessage(tab.id, { 
-      type: 'REDACTION_STATE_CHANGED', 
-      enabled: redactionToggle.checked 
-    }).catch(() => {
-      // Ignore errors if content script not loaded
-    });
+  const pageCount = Number.isFinite(windowMeta.pageCount) ? windowMeta.pageCount : 0;
+
+  pageCountEl.textContent = pageCount;
+  questionCountEl.textContent = questions.length;
+  renderQuestions(questions);
+
+  if (contextMetaEl) {
+    contextMetaEl.textContent = formatContextMeta(windowMeta, questions.length);
   }
-});
+}
 
-// Add redaction pattern
-addRedactionBtn.addEventListener('click', async () => {
-  const pattern = redactionInput.value.trim();
-  if (pattern) {
-    const added = await redactionManager.addPattern(pattern);
-    if (added) {
-      redactionInput.value = '';
-      updateRedactionUI();
-      
-      // Notify content script
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab) {
-        chrome.tabs.sendMessage(tab.id, { 
-          type: 'REDACTION_PATTERNS_UPDATED' 
-        }).catch(() => {
-          // Ignore errors if content script not loaded
-        });
-      }
+function renderQuestions(questions) {
+  questionsListEl.innerHTML = '';
+  const items = Array.isArray(questions) ? questions.filter(Boolean) : [];
+
+  if (items.length === 0) {
+    questionsListEl.innerHTML = '<p class="text-xs text-gray-400">Browse a page to generate cross-site questions.</p>';
+    return;
+  }
+
+  items.slice(0, 15).forEach((question) => {
+    const row = document.createElement('div');
+    row.className = 'question-item';
+    row.textContent = question;
+    questionsListEl.appendChild(row);
+  });
+}
+
+function formatContextMeta(meta, questionCount) {
+  const retentionDays = Number.isFinite(meta?.retentionDays) ? meta.retentionDays : RETENTION_DAYS;
+  const pagesTracked = Number.isFinite(meta?.pageCount) ? meta.pageCount : 0;
+  const updatedAt = Number.isFinite(meta?.updatedAt) ? meta.updatedAt : null;
+
+  const windowLabel = `Tracked last ${retentionDays} day${retentionDays === 1 ? '' : 's'}`;
+  const pagesLabel = `${pagesTracked} page${pagesTracked === 1 ? '' : 's'} stored`;
+  const freshness = questionCount === 0 ? 'Waiting for context…' : formatUpdated(updatedAt);
+
+  return `${windowLabel} • ${pagesLabel} • ${freshness}`;
+}
+
+function formatUpdated(timestamp) {
+  if (!timestamp) {
+    return 'Updated just now';
+  }
+
+  const delta = Date.now() - timestamp;
+  if (delta < 30_000) {
+    return 'Updated just now';
+  }
+  if (delta < 60_000) {
+    return 'Updated less than a minute ago';
+  }
+  if (delta < 3_600_000) {
+    const minutes = Math.round(delta / 60_000);
+    return `Updated ${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  }
+
+  const date = new Date(timestamp);
+  return `Updated ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+function registerRedactionHandlers() {
+  redactionToggle.addEventListener('change', async () => {
+    await redactionManager.setEnabled(redactionToggle.checked);
+    updateRedactionUI();
+    notifyContentScripts({ type: 'REDACTION_STATE_CHANGED', enabled: redactionToggle.checked });
+  });
+
+  addRedactionBtn.addEventListener('click', handleAddPattern);
+  redactionInput.addEventListener('keypress', (event) => {
+    if (event.key === 'Enter') {
+      handleAddPattern();
     }
-  }
-});
+  });
+}
 
-// Allow Enter key to add pattern
-redactionInput.addEventListener('keypress', (e) => {
-  if (e.key === 'Enter') {
-    addRedactionBtn.click();
+async function handleAddPattern() {
+  const pattern = redactionInput.value.trim();
+  if (!pattern) {
+    return;
   }
-});
 
-/**
- * Update redaction UI with current patterns
- */
+  const added = await redactionManager.addPattern(pattern);
+  if (added) {
+    redactionInput.value = '';
+    updateRedactionUI();
+    notifyContentScripts({ type: 'REDACTION_PATTERNS_UPDATED' });
+  }
+}
+
 function updateRedactionUI() {
   const patterns = redactionManager.getPatterns();
   const enabled = redactionManager.getEnabled();
-  
+
   redactionToggle.checked = enabled;
-  
+
   if (patterns.length === 0) {
-    redactionList.innerHTML = '<p class="text-xs text-gray-400">No redaction patterns added...</p>';
-  } else {
-    redactionList.innerHTML = patterns.map((pattern, index) => `
-      <div class="flex items-center justify-between text-xs p-2 bg-gray-50 rounded">
-        <span class="text-gray-700">${pattern}</span>
-        <button 
-          data-index="${index}" 
-          class="remove-pattern text-red-500 hover:text-red-700 font-bold"
-          title="Remove"
-        >
-          ×
-        </button>
-      </div>
-    `).join('');
-    
-    // Add remove handlers
-    document.querySelectorAll('.remove-pattern').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        const index = parseInt(e.target.getAttribute('data-index'));
-        await redactionManager.removePattern(index);
+    redactionList.innerHTML = '<p class="text-xs text-gray-400">No redaction patterns added…</p>';
+    return;
+  }
+
+  redactionList.innerHTML = '';
+
+  patterns.forEach((pattern, index) => {
+    const row = document.createElement('div');
+    row.className = 'pattern-item';
+
+    const label = document.createElement('span');
+    label.textContent = pattern;
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.textContent = '×';
+    removeButton.setAttribute('aria-label', 'Remove pattern');
+
+    removeButton.addEventListener('click', async () => {
+      const removed = await redactionManager.removePattern(index);
+      if (removed) {
         updateRedactionUI();
-        
-        // Notify content script
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab) {
-          chrome.tabs.sendMessage(tab.id, { 
-            type: 'REDACTION_PATTERNS_UPDATED' 
-          }).catch(() => {
-            // Ignore errors if content script not loaded
-          });
-        }
-      });
+        notifyContentScripts({ type: 'REDACTION_PATTERNS_UPDATED' });
+      }
     });
+
+    row.appendChild(label);
+    row.appendChild(removeButton);
+    redactionList.appendChild(row);
+  });
+}
+
+function updateStatus(message, type) {
+  if (!statusEl) {
+    return;
+  }
+
+  statusEl.textContent = message;
+
+  switch (type) {
+    case 'success':
+      statusEl.className = 'mb-4 p-3 bg-green-50 border border-green-200 rounded text-sm text-green-700';
+      break;
+    case 'error':
+      statusEl.className = 'mb-4 p-3 bg-red-50 border border-red-200 rounded text-sm text-red-700';
+      break;
+    default:
+      statusEl.className = 'mb-4 p-3 bg-blue-50 border border-blue-200 rounded text-sm text-blue-700';
+      break;
   }
 }
 
-// Initialize on page load
+async function notifyContentScripts(message) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab) {
+      await chrome.tabs.sendMessage(tab.id, message);
+    }
+  } catch (error) {
+    // Ignore errors when the content script is not available in the current tab.
+  }
+}
+
+function readStorage(keys) {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(keys, (result) => {
+      if (chrome.runtime.lastError) {
+        console.error('Storage error:', chrome.runtime.lastError);
+        resolve({});
+        return;
+      }
+      resolve(result || {});
+    });
+  });
+}
+
 init();

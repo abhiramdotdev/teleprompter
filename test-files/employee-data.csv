@@ -1,0 +1,11 @@
+Department,Employee Name,Email,Phone,Employee ID,Office Location,Credit Card,API Key
+Sales,John Smith,john.smith@acmecorp.com,555-123-4001,EMP-2024-0001,Tech City HQ,4532-1111-2222-3333,sk-sales-abc123
+Marketing,Jane Doe,jane.doe@acmecorp.com,555-123-4002,EMP-2024-0002,Tech City HQ,4532-4444-5555-6666,sk-mkt-def456
+Engineering,Robert Johnson,robert.j@acmecorp.com,555-123-4003,EMP-2024-0003,New York,4532-7777-8888-9999,sk-eng-ghi789
+HR,Sarah Williams,sarah.w@acmecorp.com,555-123-4004,EMP-2024-0004,Tech City HQ,4532-0000-1111-2222,sk-hr-jkl012
+Finance,Michael Brown,michael.b@acmecorp.com,555-123-4005,EMP-2024-0005,London,5412-3333-4444-5555,sk-fin-mno345
+IT,Emily Davis,emily.d@acmecorp.com,555-123-4006,EMP-2024-0006,Tech City HQ,5412-6666-7777-8888,sk-it-pqr678
+Legal,David Wilson,david.w@acmecorp.com,555-123-4007,EMP-2024-0007,New York,5412-9999-0000-1111,sk-legal-stu901
+Support,Lisa Anderson,lisa.a@acmecorp.com,555-123-4008,EMP-2024-0008,Tech City HQ,4532-2222-3333-4444,sk-support-vwx234
+Operations,James Taylor,james.t@acmecorp.com,555-123-4009,EMP-2024-0009,London,4532-5555-6666-7777,sk-ops-yz0567
+R&D,Jennifer Martinez,jennifer.m@acmecorp.com,555-123-4010,EMP-2024-0010,Tech City HQ,5412-8888-9999-0000,sk-rd-abc890
