@@ -13,6 +13,8 @@ export class RedactionManager {
     this.apiAvailable = false;
     this.lastCheckTime = 0;
     this.checkInterval = 60000; // Check API availability every minute
+    this.redactionHistory = []; // Stack to store redaction history for undo
+    this.maxHistorySize = 10; // Keep last 10 redactions
   }
 
   /**
@@ -172,6 +174,86 @@ export class RedactionManager {
   }
 
   /**
+   * Add redaction to history for undo functionality
+   */
+  _addToHistory(originalText, redactedText, patterns) {
+    const historyEntry = {
+      originalText,
+      redactedText,
+      patterns: [...patterns],
+      timestamp: Date.now()
+    };
+
+    this.redactionHistory.push(historyEntry);
+
+    // Keep history size limited
+    if (this.redactionHistory.length > this.maxHistorySize) {
+      this.redactionHistory.shift(); // Remove oldest entry
+    }
+
+    console.log('[RedactionManager] Added to history', {
+      historySize: this.redactionHistory.length,
+      maxSize: this.maxHistorySize
+    });
+  }
+
+  /**
+   * Get the last redaction entry for undo
+   */
+  getLastRedaction() {
+    if (this.redactionHistory.length === 0) {
+      return null;
+    }
+    return this.redactionHistory[this.redactionHistory.length - 1];
+  }
+
+  /**
+   * Undo the last redaction and return the original text
+   */
+  undoLastRedaction() {
+    if (this.redactionHistory.length === 0) {
+      console.log('[RedactionManager] No redaction history to undo');
+      return null;
+    }
+
+    const entry = this.redactionHistory.pop();
+    console.log('[RedactionManager] Undoing redaction', {
+      timestamp: new Date(entry.timestamp).toISOString(),
+      patterns: entry.patterns,
+      remainingHistory: this.redactionHistory.length
+    });
+
+    return {
+      originalText: entry.originalText,
+      redactedText: entry.redactedText,
+      patterns: entry.patterns,
+      timestamp: entry.timestamp
+    };
+  }
+
+  /**
+   * Check if there is any redaction history available for undo
+   */
+  canUndo() {
+    return this.redactionHistory.length > 0;
+  }
+
+  /**
+   * Clear all redaction history
+   */
+  clearHistory() {
+    this.redactionHistory = [];
+    console.log('[RedactionManager] Cleared redaction history');
+  }
+
+  /**
+   * Get redaction history count
+   */
+  getHistoryCount() {
+    return this.redactionHistory.length;
+  }
+
+  /**
    * Initialize AI session for redaction (per Prompt API documentation)
    */
   async initAISession() {
@@ -326,9 +408,16 @@ Return ONLY the redacted text with NO prefixes, explanations, or markdown.`;
         const fallbackResult = this.fallbackRedaction(text);
         if (fallbackResult.redacted) {
           console.log('[RedactionManager] ✓ Regex fallback found and redacted matches');
+          // Add to history
+          this._addToHistory(text, fallbackResult.text, this.redactionPatterns);
           return fallbackResult;
         }
         console.log('[RedactionManager] Regex fallback found no matches either');
+      }
+      
+      // Add to history if text was modified
+      if (wasModified) {
+        this._addToHistory(text, redactedText, this.redactionPatterns);
       }
       
       return { 
@@ -397,6 +486,11 @@ Return ONLY the redacted text with NO prefixes, explanations, or markdown.`;
 
       const wasModified = redactedText !== text;
       
+      // Add to history if text was modified
+      if (wasModified) {
+        this._addToHistory(text, redactedText, this.redactionPatterns);
+      }
+      
       return {
         text: redactedText,
         redacted: wasModified,
@@ -407,7 +501,14 @@ Return ONLY the redacted text with NO prefixes, explanations, or markdown.`;
       console.error('[RedactionManager] Error during chunked redaction:', error);
       this.isRedacting = false;
       console.log('[RedactionManager] 🔄 ERROR in chunked processing, SWITCHING TO REGEX FALLBACK...');
-      return this.fallbackRedaction(text);
+      const fallbackResult = this.fallbackRedaction(text);
+      
+      // Add to history if fallback redacted something
+      if (fallbackResult.redacted) {
+        this._addToHistory(text, fallbackResult.text, this.redactionPatterns);
+      }
+      
+      return fallbackResult;
     }
   }
 

@@ -21,8 +21,9 @@ export class PromptSuggestionEngine {
 
   async generateSuggestions(context = '') {
     try {
-      const insights = await this._loadRecentInsights();
-      const signature = this._buildSignature(insights);
+      // Load question bank directly from storage
+      const questionBank = await this._loadQuestionBank();
+      const signature = this._buildQuestionBankSignature(questionBank);
 
       if (this._cacheIsFresh(signature)) {
         console.info('[PromptSuggestionEngine] Using cached suggestions', {
@@ -32,11 +33,12 @@ export class PromptSuggestionEngine {
         return this.cache.suggestions;
       }
 
-      const suggestions = this._buildSuggestionsFromInsights(insights, context);
+      // Directly use questions from question bank (already well-constructed)
+      const suggestions = this._buildSuggestionsFromQuestionBank(questionBank);
       this._writeCache(suggestions, signature);
 
-      console.info('[PromptSuggestionEngine] Generated suggestions from insights', {
-        totalInsights: insights.length,
+      console.info('[PromptSuggestionEngine] Generated suggestions from question bank', {
+        totalQuestions: questionBank.length,
         suggestionCount: suggestions.length
       });
 
@@ -99,6 +101,69 @@ export class PromptSuggestionEngine {
   async _loadRecentInsights() {
     const insights = await pageInsightStore.list(MAX_RECENT_INSIGHTS);
     return Array.isArray(insights) ? insights : [];
+  }
+
+  async _loadQuestionBank() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get(['contextQuestionBank'], (result) => {
+        if (chrome.runtime.lastError) {
+          console.error('Error loading question bank:', chrome.runtime.lastError);
+          resolve([]);
+          return;
+        }
+        
+        const bank = Array.isArray(result.contextQuestionBank) ? result.contextQuestionBank : [];
+        resolve(bank);
+      });
+    });
+  }
+
+  _buildQuestionBankSignature(questionBank) {
+    if (!Array.isArray(questionBank) || questionBank.length === 0) {
+      return 'empty';
+    }
+    // Use first 10 questions to create signature
+    const parts = questionBank.slice(0, 10).map((q) => String(q).substring(0, 30));
+    return parts.join('|');
+  }
+
+  _buildSuggestionsFromQuestionBank(questionBank) {
+    if (!Array.isArray(questionBank) || questionBank.length === 0) {
+      return this._fallbackSuggestions();
+    }
+
+    // Take top questions from the question bank (already well-constructed)
+    // These questions have already been through sanitization and quality checks
+    const suggestions = questionBank
+      .slice(0, MAX_SUGGESTIONS * 2) // Take more than needed for deduplication
+      .filter((q) => q && typeof q === 'string' && q.trim().length > 0)
+      .map((q) => this._clip(q.trim()));
+
+    // Deduplicate (case insensitive)
+    const seen = new Set();
+    const deduped = suggestions.filter((suggestion) => {
+      const key = suggestion.toLowerCase();
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+
+    // Return top MAX_SUGGESTIONS
+    const result = deduped.slice(0, MAX_SUGGESTIONS);
+
+    // Fill with fallback if not enough suggestions
+    if (result.length < MAX_SUGGESTIONS) {
+      const fallbacks = this._fallbackSuggestions();
+      fallbacks.forEach((fallback) => {
+        if (result.length < MAX_SUGGESTIONS && !result.includes(fallback)) {
+          result.push(fallback);
+        }
+      });
+    }
+
+    return result;
   }
 
   _buildSignature(insights) {
