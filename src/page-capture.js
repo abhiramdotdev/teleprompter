@@ -105,6 +105,26 @@ if (!window[CAPTURE_FLAG]) {
       const title = document.title?.trim() || '';
       const url = window.location.href;
 
+      console.info('[PageCapture] Captured content', {
+        url,
+        title,
+        htmlLength: html?.length || 0,
+        hasHtml: !!html
+      });
+
+      // Validate content before sending
+      if (!html || html.trim().length === 0) {
+        console.warn('[PageCapture] Skipping - empty HTML content');
+        return;
+      }
+
+      if (html.length < 100) {
+        console.warn('[PageCapture] Skipping - insufficient HTML content', { length: html.length });
+        return;
+      }
+
+      console.info('[PageCapture] Sending to background for processing');
+
       // Send to background for queuing in offscreen document
       chrome.runtime.sendMessage({
         type: 'QUEUE_PAGE_PROCESSING',
@@ -113,9 +133,17 @@ if (!window[CAPTURE_FLAG]) {
         title
       }, (response) => {
         if (chrome.runtime.lastError) {
-          console.error('[PageCapture] Failed to queue processing:', chrome.runtime.lastError);
+          console.error('[PageCapture] Failed to queue processing:', {
+            error: chrome.runtime.lastError,
+            errorMessage: chrome.runtime.lastError.message
+          });
           return;
         }
+
+        console.info('[PageCapture] Received response from background', {
+          status: response?.status,
+          message: response?.message
+        });
 
         if (response?.status === 'queued') {
           console.info('[PageCapture] Processing queued successfully');
@@ -128,7 +156,11 @@ if (!window[CAPTURE_FLAG]) {
       });
 
     } catch (error) {
-      console.error('PromptSuggester page capture error:', error);
+      console.error('[PageCapture] page capture error:', {
+        errorName: error.name,
+        errorMessage: error.message,
+        errorStack: error.stack
+      });
     }
   };
 

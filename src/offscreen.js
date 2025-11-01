@@ -3,6 +3,8 @@
  * Handles DOM-intensive operations independent of tab lifecycle
  */
 
+console.info('[Offscreen] Script starting to load...');
+
 import { PageContextProcessor } from './lib/page-context-processor.js';
 
 console.info('[Offscreen] Offscreen document initialized');
@@ -12,7 +14,15 @@ const processingQueue = new Map(); // url -> {status, startedAt, result}
 
 // Listen for processing requests from background
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  console.info('[Offscreen] Message listener triggered', {
+    hasMessage: !!message,
+    target: message?.target,
+    type: message?.type,
+    hasSender: !!sender
+  });
+  
   if (message.target !== 'offscreen') {
+    console.info('[Offscreen] Message not for offscreen, ignoring', { target: message.target });
     return;
   }
 
@@ -20,9 +30,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   switch (message.type) {
     case 'PROCESS_PAGE':
+      console.info('[Offscreen] Starting PROCESS_PAGE handler');
       handleProcessPage(message.data)
-        .then(result => sendResponse({ success: true, result }))
-        .catch(error => sendResponse({ success: false, error: error.message }));
+        .then(result => {
+          console.info('[Offscreen] PROCESS_PAGE completed successfully');
+          sendResponse({ success: true, result });
+        })
+        .catch(error => {
+          console.error('[Offscreen] PROCESS_PAGE failed:', {
+            errorName: error.name,
+            errorMessage: error.message,
+            errorStack: error.stack
+          });
+          sendResponse({ success: false, error: error.message });
+        });
       return true; // Keep channel open for async response
 
     case 'CHECK_STATUS':
@@ -39,6 +60,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
 
     default:
+      console.warn('[Offscreen] Unknown message type:', message.type);
       sendResponse({ success: false, error: 'Unknown message type' });
       return false;
   }
@@ -77,9 +99,19 @@ async function handleProcessPage(data) {
   });
 
   try {
+    // Validate HTML content
+    if (!html || typeof html !== 'string' || html.trim().length === 0) {
+      throw new Error('Invalid or empty HTML content');
+    }
+
     // Create a temporary DOM element to parse HTML
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
+    try {
+      tempDiv.innerHTML = html;
+    } catch (parseError) {
+      console.error('[Offscreen] Failed to parse HTML:', parseError);
+      throw new Error(`HTML parsing failed: ${parseError.message}`);
+    }
 
     // Simulate document context for processor
     const originalDoc = window.document;

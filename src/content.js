@@ -32,7 +32,9 @@ function normalizeWhitespace(value) {
   if (!value) {
     return '';
   }
-  return value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  // Remove zero-width characters to avoid treating caret markers as input
+  const stripped = value.replace(/[\u200B-\u200D\uFEFF]/g, '');
+  return stripped.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function getElementText(element) {
@@ -108,6 +110,9 @@ let lastPublishedSignature = '';
 let supportLogged = false;
 let questionBank = []; // Local cache of question bank
 let autocompleteTimeout = null;
+const AI_COMPLETION_DEBOUNCE_MS = 600;
+let aiCompletionTimeout = null;
+let aiCompletionRequestId = 0;
 
 // Initialize redaction manager
 redactionManager.init();
@@ -404,6 +409,11 @@ function createPopup() {
   const content = document.createElement('div');
   content.id = 'promptSuggesterContent';
   
+  // Prevent blur when clicking on popup
+  popup.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+  });
+  
   header.appendChild(headerLabel);
   header.appendChild(closeButton);
   popup.appendChild(header);
@@ -689,6 +699,9 @@ function maybeShowSuggestions(element, reason = 'auto') {
     const text = normalizeWhitespace(getElementText(element));
     if (text.length >= 3) {
       showAutocompleteSuggestions(element, text);
+    } else {
+      // For very short input, keep showing base suggestions instead of hiding
+      showSuggestions(element, reason);
     }
   }
 }
@@ -777,7 +790,6 @@ async function showAutocompleteSuggestions(element, userInput) {
 
     // Detect dark mode
     const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const bgColor = isDark ? 'rgba(17, 24, 39, 0.85)' : 'rgba(255, 255, 255, 0.85)';
     const bgHover = isDark ? 'rgba(31, 41, 55, 0.95)' : 'rgba(245, 247, 255, 0.95)';
     const borderColor = isDark ? 'rgba(31, 41, 55, 0.8)' : 'rgba(227, 230, 248, 0.8)';
     const textPrimary = isDark ? '#e5e7ff' : '#1f2937';
@@ -801,76 +813,18 @@ async function showAutocompleteSuggestions(element, userInput) {
       });
     }
 
-    // Generate AI completion asynchronously if query is long enough
-    if (userInput.length >= 5) {
-      // Add loading indicator after 500ms if AI hasn't responded yet
-      const loadingTimeout = setTimeout(() => {
-        if (popupElement && popupElement.style.display === 'block') {
-          const loadingDiv = document.createElement('div');
-          loadingDiv.id = 'ai-completion-loader';
-          loadingDiv.style.cssText = `
-            padding: 10px 12px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            border-top: 1px solid ${borderColor};
-            font-size: 11px;
-            color: ${textSecondary};
-          `;
-          
-          const spinner = document.createElement('div');
-          spinner.style.cssText = `
-            width: 12px;
-            height: 12px;
-            border: 2px solid ${borderColor};
-            border-top-color: ${accentColor};
-            border-radius: 50%;
-            animation: spin 0.8s linear infinite;
-          `;
-          
-          const text = document.createElement('span');
-          text.textContent = 'Generating AI suggestion...';
-          
-          loadingDiv.appendChild(spinner);
-          loadingDiv.appendChild(text);
-          contentDiv.insertBefore(loadingDiv, contentDiv.firstChild);
-        }
-      }, 500);
-
-      try {
-        const aiCompletion = await generateCompletion(userInput);
-        clearTimeout(loadingTimeout);
-        
-        // Remove loading indicator
-        const loader = contentDiv.querySelector('#ai-completion-loader');
-        if (loader) {
-          loader.remove();
-        }
-
-        // Add AI completion if available
-        if (aiCompletion && aiCompletion.length > 0 && popupElement.style.display === 'block') {
-          const aiSuggestion = {
-            text: userInput + ' ' + aiCompletion,
-            type: 'completion',
-            completion: aiCompletion
-          };
-          
-          // Prepend AI suggestion
-          const allSuggestions = [aiSuggestion, ...scoredQuestions];
-          contentDiv.innerHTML = '';
-          renderSuggestions(contentDiv, allSuggestions, userInput, element, isDark, bgHover, borderColor, textPrimary, textSecondary, accentColor);
-        }
-      } catch (error) {
-        clearTimeout(loadingTimeout);
-        console.error('[AI Completion] Error:', error);
-        
-        // Remove loading indicator on error
-        const loader = contentDiv.querySelector('#ai-completion-loader');
-        if (loader) {
-          loader.remove();
-        }
-      }
-    }
+    scheduleAICompletion({
+      element,
+      userInput,
+      contentDiv,
+      scoredQuestions,
+      isDark,
+      bgHover,
+      borderColor,
+      textPrimary,
+      textSecondary,
+      accentColor
+    });
 
     // If no results at all, hide popup
     if (scoredQuestions.length === 0) {
@@ -956,6 +910,136 @@ function renderSuggestions(container, suggestions, userInput, element, isDark, b
 
     container.appendChild(suggestionItem);
   });
+}
+
+function scheduleAICompletion({
+  element,
+  userInput,
+  contentDiv,
+  scoredQuestions,
+  isDark,
+  bgHover,
+  borderColor,
+  textPrimary,
+  textSecondary,
+  accentColor
+}) {
+  if (!contentDiv) {
+    return;
+  }
+
+  if (aiCompletionTimeout) {
+    clearTimeout(aiCompletionTimeout);
+    aiCompletionTimeout = null;
+  }
+
+  const currentRequestId = ++aiCompletionRequestId;
+
+  // Remove any lingering loader when scheduling a new completion request
+  const existingLoader = contentDiv.querySelector('#ai-completion-loader');
+  if (existingLoader) {
+    existingLoader.remove();
+  }
+
+  if (userInput.length < 5) {
+    return;
+  }
+
+  aiCompletionTimeout = setTimeout(async () => {
+    let loadingTimeout = null;
+
+    const showLoader = () => {
+      // Double-check we're still the active request
+      if (currentRequestId !== aiCompletionRequestId) {
+        return;
+      }
+
+      if (!popupElement || popupElement.style.display !== 'block') {
+        return;
+      }
+
+      // Remove any existing loader before adding a new one
+      const existingLoaderInside = contentDiv.querySelector('#ai-completion-loader');
+      if (existingLoaderInside) {
+        existingLoaderInside.remove();
+      }
+
+      const loadingDiv = document.createElement('div');
+      loadingDiv.id = 'ai-completion-loader';
+      loadingDiv.style.cssText = `
+        padding: 10px 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-top: 1px solid ${borderColor};
+        font-size: 11px;
+        color: ${textSecondary};
+      `;
+
+      const spinner = document.createElement('div');
+      spinner.style.cssText = `
+        width: 12px;
+        height: 12px;
+        border: 2px solid ${borderColor};
+        border-top-color: ${accentColor};
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      `;
+
+      const text = document.createElement('span');
+      text.textContent = 'Generating AI suggestion...';
+
+      loadingDiv.appendChild(spinner);
+      loadingDiv.appendChild(text);
+      contentDiv.insertBefore(loadingDiv, contentDiv.firstChild);
+    };
+
+    loadingTimeout = setTimeout(showLoader, 500);
+
+    try {
+      const aiCompletion = await generateCompletion(userInput);
+      clearTimeout(loadingTimeout);
+
+      if (currentRequestId !== aiCompletionRequestId) {
+        return;
+      }
+
+      const loader = contentDiv.querySelector('#ai-completion-loader');
+      if (loader) {
+        loader.remove();
+      }
+
+      if (aiCompletion && aiCompletion.length > 0 && popupElement && popupElement.style.display === 'block') {
+        const aiSuggestion = {
+          text: userInput + ' ' + aiCompletion,
+          type: 'completion',
+          completion: aiCompletion
+        };
+
+        const allSuggestions = [aiSuggestion, ...scoredQuestions];
+        contentDiv.innerHTML = '';
+        renderSuggestions(contentDiv, allSuggestions, userInput, element, isDark, bgHover, borderColor, textPrimary, textSecondary, accentColor);
+        
+        // Reposition popup after adding AI suggestion
+        positionPopup(element);
+      }
+    } catch (error) {
+      clearTimeout(loadingTimeout);
+
+      if (currentRequestId === aiCompletionRequestId) {
+        const loader = contentDiv.querySelector('#ai-completion-loader');
+        if (loader) {
+          loader.remove();
+        }
+      }
+
+      console.error('[AI Completion] Error:', error);
+    } finally {
+      if (currentRequestId === aiCompletionRequestId) {
+        aiCompletionTimeout = null;
+      }
+    }
+  }, AI_COMPLETION_DEBOUNCE_MS);
 }
 
 /**
@@ -1560,15 +1644,45 @@ function setupTextareaListener() {
 
     element.addEventListener('focus', (event) => {
       currentTextarea = event.target;
-      maybeShowSuggestions(event.target, 'auto');
+      
+      // Reset userDismissed flag when focusing on empty input
+      // This must happen BEFORE calling maybeShowSuggestions
+      if (isInputEmpty(event.target)) {
+        userDismissed = false;
+        // Immediately show suggestions for empty input
+        maybeShowSuggestions(event.target, 'auto');
+      } else {
+        // Small delay for non-empty inputs to ensure element is ready
+        setTimeout(() => {
+          if (document.activeElement === event.target) {
+            maybeShowSuggestions(event.target, 'auto');
+          }
+        }, 50);
+      }
+    });
+    
+    element.addEventListener('click', (event) => {
+      // Show suggestions on click if input is empty
+      if (isInputEmpty(event.target)) {
+        userDismissed = false;
+        if (document.activeElement === event.target) {
+          maybeShowSuggestions(event.target, 'auto');
+        }
+      }
     });
 
-    element.addEventListener('blur', () => {
+    element.addEventListener('blur', (event) => {
       setTimeout(() => {
+        // Don't hide if we're clicking on the popup itself
+        const relatedTarget = event.relatedTarget || document.activeElement;
+        if (popupElement && popupElement.contains(relatedTarget)) {
+          return;
+        }
+        
         if (popupElement && popupElement.style.display === 'block') {
           hidePopup();
         }
-      }, 180);
+      }, 200);
     });
 
     element.addEventListener('keydown', (event) => {
@@ -1590,12 +1704,15 @@ function setupTextareaListener() {
       const text = normalizeWhitespace(getElementText(target));
       
       if (isInputEmpty(target)) {
+        // Reset userDismissed when input becomes empty
+        userDismissed = false;
         maybeShowSuggestions(target, 'auto');
       } else if (text.length >= 3) {
         // Show autocomplete for queries with 3+ characters
         maybeShowSuggestions(target, 'auto');
       } else {
-        hidePopup();
+        // For very short input, continue showing base suggestions
+        maybeShowSuggestions(target, 'auto');
       }
       
       handleInputChange(target);
@@ -1611,12 +1728,22 @@ function setupTextareaListener() {
       }, 120);
     });
 
+    // Show suggestions on initial attach if input is empty
     const emptyOnAttach = isInputEmpty(element);
     if (emptyOnAttach) {
+      userDismissed = false; // Reset flag for empty input on attach
       maybeShowSuggestions(element, 'auto');
-      if (document.activeElement === element) {
-        maybeShowSuggestions(element, 'auto');
-      }
+    }
+    
+    // Also show if the element is currently focused
+    if (document.activeElement === element && emptyOnAttach) {
+      // Give it a small delay to ensure the element is fully ready
+      setTimeout(() => {
+        if (isInputEmpty(element)) {
+          userDismissed = false;
+          maybeShowSuggestions(element, 'auto');
+        }
+      }, 100);
     }
   };
 
@@ -1652,10 +1779,32 @@ function setupTextareaListener() {
 /**
  * Handle global click to hide popup
  */
-document.addEventListener('click', (e) => {
-  if (popupElement && e.target !== popupElement && !popupElement.contains(e.target)) {
-    hidePopup();
+document.addEventListener('click', (event) => {
+  if (!popupElement || popupElement.style.display === 'none') {
+    return;
   }
+
+  const rawTarget = event.target;
+  const target = rawTarget?.nodeType === Node.TEXT_NODE ? rawTarget.parentElement : rawTarget;
+
+  if (!target) {
+    return;
+  }
+
+  // Ignore clicks inside the popup itself
+  if (popupElement === target || popupElement.contains(target)) {
+    return;
+  }
+
+  // Ignore clicks on the current textarea/contenteditable
+  if (currentTextarea) {
+    const normalizedTarget = target.nodeType === Node.TEXT_NODE ? target.parentElement : target;
+    if (currentTextarea === normalizedTarget || currentTextarea.contains?.(normalizedTarget)) {
+      return;
+    }
+  }
+
+  hidePopup();
 });
 
 // Initialize on page load
