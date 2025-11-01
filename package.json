@@ -1,7 +1,7 @@
 {
-  "name": "prompt-suggester",
+  "name": "teleprompter",
   "version": "1.0.0",
-  "description": "Chrome extension that suggests prompts based on user history as you type",
+  "description": "AI-powered Chrome extension for context-aware suggestions and secure data redaction",
   "type": "module",
   "scripts": {
     "dev": "vite",
